@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="RustCopy">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF7A50"/>
+      <stop offset="1" stop-color="#E8451F"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="18" fill="url(#g)"/>
+  <g stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" fill="none">
+    <path d="M14 24 H50"/>
+    <path d="M14 40 H50"/>
+  </g>
+  <path d="M42 34 L50 40 L42 46 Z" fill="#FFFFFF"/>
+</svg>

@@ -7,12 +7,12 @@ use crate::util::parse_size;
 use crate::verify::Verify;
 
 pub const USAGE: &str = "\
-rustycopier 0.1.0 - copiador y movedor con cola, verificacion y diario reanudable
+rustcopy 0.2.0 - copiador y movedor con cola, verificacion y diario reanudable
 
 USO
-  rustycopier cp --dest <CARPETA> [ORIGEN...]     copiar
-  rustycopier mv --dest <CARPETA> [ORIGEN...]     mover
-  rustycopier resume <DIARIO>                     reanudar un trabajo cortado
+  rustcopy cp --dest <CARPETA> [ORIGEN...]     copiar
+  rustcopy mv --dest <CARPETA> [ORIGEN...]     mover
+  rustcopy resume <DIARIO>                     reanudar un trabajo cortado
 
 ORIGENES
   Los origenes se pueden escribir en la linea de comandos, o pasar por stdin con

@@ -1,0 +1,1478 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! The window. One screen, nothing hidden behind a menu: what to copy, where to, how, and what is
+//! happening right now.
+//!
+//! Every icon here is drawn with lines and shapes by this file. There is no icon font, no image
+//! asset and no emoji anywhere in the interface.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align, Align2, Color32, FontId, Layout, Margin, Pos2, Rect, Response, RichText, Rounding,
+    Sense, Stroke, Vec2,
+};
+use rustcopy::feed::{Feed, Phase, Status};
+use rustcopy::i18n::{self, Lang};
+use rustcopy::plan::Policy;
+use rustcopy::{detect, engine, journal, plan, progress::Reporter, util, verify::Verify};
+
+// ---------------------------------------------------------------- palette
+
+const BG: Color32 = Color32::from_rgb(0x0B, 0x0E, 0x14);
+const PANEL: Color32 = Color32::from_rgb(0x11, 0x16, 0x20);
+const PANEL_HI: Color32 = Color32::from_rgb(0x17, 0x1E, 0x2B);
+const LINE: Color32 = Color32::from_rgb(0x23, 0x2C, 0x3D);
+const TEXT: Color32 = Color32::from_rgb(0xE7, 0xEC, 0xF5);
+const MUTED: Color32 = Color32::from_rgb(0x89, 0x94, 0xA8);
+const ACCENT: Color32 = Color32::from_rgb(0xFF, 0x5C, 0x38);
+const ACCENT_SOFT: Color32 = Color32::from_rgb(0x3A, 0x1C, 0x16);
+const OK: Color32 = Color32::from_rgb(0x35, 0xC0, 0x8A);
+const WARN: Color32 = Color32::from_rgb(0xF0, 0xA9, 0x3B);
+const ERR: Color32 = Color32::from_rgb(0xF2, 0x55, 0x5A);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Copy,
+    Move,
+}
+
+// ---------------------------------------------------------------- main
+
+fn main() -> eframe::Result<()> {
+    let lang = Lang::detect();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([940.0, 640.0])
+            .with_title("RustCopy")
+            .with_icon(Arc::new(icon())),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "RustCopy",
+        options,
+        Box::new(move |cc| {
+            style(&cc.egui_ctx);
+            Ok(Box::new(App::new(lang)))
+        }),
+    )
+}
+
+fn style(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = BG;
+    visuals.window_fill = PANEL;
+    visuals.extreme_bg_color = Color32::from_rgb(0x0E, 0x12, 0x1A);
+    visuals.faint_bg_color = PANEL_HI;
+    visuals.override_text_color = Some(TEXT);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+    visuals.widgets.inactive.rounding = Rounding::same(8.0);
+    visuals.widgets.hovered.rounding = Rounding::same(8.0);
+    visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.selection.bg_fill = ACCENT_SOFT;
+    visuals.selection.stroke = Stroke::new(1.0, ACCENT);
+    ctx.set_visuals(visuals);
+    let mut spacing = egui::style::Spacing::default();
+    spacing.item_spacing = Vec2::new(8.0, 8.0);
+    spacing.button_padding = Vec2::new(12.0, 7.0);
+    ctx.style_mut(|s| {
+        s.spacing = spacing;
+        s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
+        s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
+        s.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(19.0));
+    });
+}
+
+// ---------------------------------------------------------------- state
+
+struct App {
+    lang: Lang,
+    sources: Vec<PathBuf>,
+    dest: String,
+    policy: Policy,
+    verify: Verify,
+    threads: usize,
+    limit_bps: u64,
+    journal_on: bool,
+    mode: Mode,
+    feed: Arc<Feed>,
+    picker: Option<Picker>,
+    rusty: Option<PathBuf>,
+    updating: bool,
+    update_msg: Option<(bool, String)>,
+    update_rx: Option<std::sync::mpsc::Receiver<Result<rustcopy::update::Update, String>>>,
+}
+
+struct Picker {
+    dir: PathBuf,
+    /// Folders only when picking the destination.
+    folders_only: bool,
+    entries: Vec<Entry>,
+    chosen: Vec<PathBuf>,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+struct Entry {
+    path: PathBuf,
+    is_dir: bool,
+    size: u64,
+    count: Option<usize>,
+}
+
+impl App {
+    fn new(lang: Lang) -> Self {
+        let dest = util::data_dir()
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut app = App {
+            lang,
+            sources: Vec::new(),
+            dest,
+            policy: Policy::Ask,
+            verify: Verify::Quick,
+            threads: std::thread::available_parallelism().map(|n| n.get().clamp(1, 8)).unwrap_or(4),
+            limit_bps: 0,
+            journal_on: true,
+            mode: Mode::Copy,
+            feed: Arc::new(Feed::new()),
+            picker: None,
+            rusty: detect::rustyfiles(),
+            updating: false,
+            update_msg: None,
+            update_rx: None,
+        };
+        // Files dragged onto the exe in Explorer arrive as arguments.
+        for arg in std::env::args().skip(1) {
+            let p = PathBuf::from(&arg);
+            if p.exists() && !app.sources.contains(&p) {
+                app.sources.push(p);
+            }
+        }
+        app
+    }
+
+    fn t(&self, key: i18n::Key) -> &'static str {
+        key.text(self.lang)
+    }
+
+    fn busy(&self) -> bool {
+        self.feed.is_running()
+    }
+
+    fn start(&mut self, mode: Mode) {
+        if self.busy() || self.sources.is_empty() || self.dest.trim().is_empty() {
+            return;
+        }
+        let dest = PathBuf::from(self.dest.trim());
+        if std::fs::create_dir_all(&dest).is_err() {
+            self.feed.set_message(format!("{}", dest.display()));
+            self.feed.set_phase(Phase::Failed);
+            return;
+        }
+
+        self.mode = mode;
+        self.feed.reset();
+        let feed = self.feed.clone();
+        let sources = self.sources.clone();
+        let policy = self.policy;
+        let verify = self.verify;
+        let threads = self.threads;
+        let limit = self.limit_bps;
+        let move_mode = mode == Mode::Move;
+        let journal_on = self.journal_on;
+
+        std::thread::spawn(move || {
+            let mut asker = plan::ConsoleAsker::new();
+            let job = match plan::build(&sources, &dest, policy, &mut asker) {
+                Ok(j) => j,
+                Err(e) => {
+                    feed.set_message(e);
+                    feed.set_phase(Phase::Failed);
+                    return;
+                }
+            };
+            if job.pairs.is_empty() && job.dirs.is_empty() {
+                feed.set_message(match policy {
+                    Policy::Skip => "(todos omitidos)".to_string(),
+                    _ => "(nada que copiar)".to_string(),
+                });
+                feed.set_phase(Phase::Failed);
+                return;
+            }
+
+            let rep = Reporter::with_feed(feed.clone(), job.total);
+            rep.plan(
+                job.pairs.len(),
+                job.total,
+                job.skipped,
+                job.missing.len(),
+                job.dirs.len(),
+                match verify {
+                    Verify::None => "none",
+                    Verify::Quick => "quick",
+                    Verify::Full => "full",
+                },
+            );
+
+            let journal_dir = util::data_dir().join("jobs");
+            let made = if journal_on {
+                journal::Journal::create(
+                    &journal_dir,
+                    if move_mode { "mv" } else { "cp" },
+                    &dest,
+                    &job.pairs,
+                )
+                .ok()
+            } else {
+                None
+            };
+            let journal = Mutex::new(made);
+            let results = Mutex::new(None);
+
+            let mut opts = engine::Options::new(threads, verify, limit, move_mode);
+            opts.cancel = feed.cancel.clone();
+            opts.paused = feed.paused.clone();
+
+            let outcome = engine::run(&job, &opts, &rep, &journal, &results, HashSet::new());
+            if move_mode {
+                engine::tidy_sources(&job);
+            }
+            rep.end(outcome.copied, outcome.failed, outcome.skipped, None);
+            drop(opts);
+        });
+    }
+
+    fn add(&mut self, p: PathBuf) {
+        if !self.sources.contains(&p) {
+            self.sources.push(p);
+        }
+    }
+
+    fn size_of(&self) -> u64 {
+        self.sources
+            .iter()
+            .map(|p| std::fs::metadata(p).map(|m| if m.is_dir() { dir_size(p, 0) } else { m.len() }).unwrap_or(0))
+            .sum()
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(80));
+        }
+        // The update answer arrives on its own thread.
+        if let Some(rx) = &self.update_rx {
+            match rx.try_recv() {
+                Ok(Ok(u)) => {
+                    self.updating = false;
+                    self.update_msg = Some(if u.newer {
+                        (true, format!("{} {}  ({})", self.t(i18n::Key::UpdateAvailable), u.latest, u.url))
+                    } else {
+                        (false, self.t(i18n::Key::UpToDate).to_string())
+                    });
+                    self.update_rx = None;
+                }
+                Ok(Err(e)) => {
+                    self.updating = false;
+                    self.update_msg = Some((false, e));
+                    self.update_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.updating = false;
+                    self.update_rx = None;
+                }
+            }
+        }
+        // Dropping files or folders on the window.
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        for p in dropped {
+            self.add(p);
+        }
+
+        egui::TopBottomPanel::top("bar")
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 12.0)))
+            .show(ctx, |ui| self.top_bar(ui));
+
+        egui::TopBottomPanel::bottom("foot")
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 8.0)))
+            .show(ctx, |ui| self.footer(ui));
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG).inner_margin(Margin::same(18.0)))
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    let total = ui.available_width();
+                    let left = (total * 0.42).max(320.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(left, ui.available_height()),
+                        Layout::top_down(Align::Min),
+                        |ui| self.sources_panel(ui),
+                    );
+                    ui.add_space(14.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_width(), ui.available_height()),
+                        Layout::top_down(Align::Min),
+                        |ui| self.dest_panel(ui),
+                    );
+                });
+            });
+
+        if self.picker.is_some() {
+            self.picker_window(ctx);
+        }
+    }
+}
+
+impl App {
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // logo: a rounded square with two arrows, drawn here and used as the window icon too
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+            logo(ui.painter(), rect);
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("RustCopy").size(19.0).strong().color(TEXT));
+                ui.label(
+                    RichText::new(format!("v{}  ·  {}", env!("CARGO_PKG_VERSION"), self.t(i18n::Key::Tagline)))
+                        .size(11.5)
+                        .color(MUTED),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::ComboBox::new("lang", "")
+                    .selected_text(RichText::new(self.lang.name()).size(12.5).color(MUTED))
+                    .width(112.0)
+                    .show_ui(ui, |ui| {
+                        for l in i18n::ALL {
+                            if ui.selectable_label(self.lang == l, l.name()).clicked() {
+                                self.lang = l;
+                            }
+                        }
+                    });
+
+                if ghost_button(ui, "upd", self.t(i18n::Key::CheckUpdates), Icon::Download, MUTED).clicked() {
+                    self.updating = true;
+                    self.update_msg = None;
+                    let current = env!("CARGO_PKG_VERSION").to_string();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(rustcopy::update::check(&current));
+                    });
+                    self.update_rx = Some(rx);
+                }
+                if let Some((newer, msg)) = &self.update_msg {
+                    let color = if *newer { OK } else { MUTED };
+                    ui.label(RichText::new(msg).size(11.5).color(color));
+                } else if self.updating {
+                    ui.label(RichText::new(self.t(i18n::Key::Checking)).size(11.5).color(MUTED));
+                }
+
+                if let Some(path) = &self.rusty {
+                    let tip = format!(
+                        "{}\n\n{}\n{}",
+                        self.t(i18n::Key::RustyfilesFound),
+                        self.t(i18n::Key::RustyfilesHow),
+                        path.display()
+                    );
+                    let resp = chip(ui, "rustyfiles", "rustyfiles", OK);
+                    if resp.clicked() {
+                        ui.output_mut(|o| o.copied_text = path.display().to_string());
+                    }
+                    resp.on_hover_text(tip);
+                }
+            });
+        });
+    }
+
+    fn sources_panel(&mut self, ui: &mut egui::Ui) {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.t(i18n::Key::Sources)).size(15.0).strong());
+                ui.label(
+                    RichText::new(format!("{} · {}", self.sources.len(), util::human(self.size_of())))
+                        .size(11.5)
+                        .color(MUTED),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost_button(ui, "clear", "", Icon::Trash, MUTED).clicked() {
+                        self.sources.clear();
+                    }
+                    if ghost_button(ui, "addfolder", self.t(i18n::Key::AddFolder), Icon::FolderPlus, MUTED).clicked() {
+                        self.open_picker(false);
+                    }
+                    if ghost_button(ui, "addfiles", self.t(i18n::Key::AddFiles), Icon::Plus, MUTED).clicked() {
+                        self.open_picker(true);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            let height = ui.available_height() - 4.0;
+            egui::Frame::none()
+                .fill(PANEL)
+                .rounding(Rounding::same(12.0))
+                .stroke(Stroke::new(1.0, LINE))
+                .inner_margin(Margin::same(10.0))
+                .show(ui, |ui| {
+                    ui.set_min_height(height);
+                    if self.sources.is_empty() {
+                        drop_zone(ui, self.t(i18n::Key::DropHint), self.t(i18n::Key::Empty));
+                        return;
+                    }
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        let mut remove = None;
+                        for (i, path) in self.sources.iter().enumerate() {
+                            if source_row(ui, i, path, self.lang).clicked() {
+                                remove = Some(i);
+                            }
+                        }
+                        if let Some(i) = remove {
+                            self.sources.remove(i);
+                        }
+                    });
+                });
+        });
+    }
+
+    fn dest_panel(&mut self, ui: &mut egui::Ui) {
+        card(ui, |ui| {
+            ui.label(RichText::new(self.t(i18n::Key::Destination)).size(15.0).strong());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 108.0;
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(0x0E, 0x12, 0x1A))
+                    .rounding(Rounding::same(9.0))
+                    .stroke(Stroke::new(1.0, LINE))
+                    .inner_margin(Margin::symmetric(10.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.dest)
+                                .desired_width(w)
+                                .frame(false)
+                                .hint_text("D:\\copia"),
+                        );
+                    });
+                if outline_button(ui, "pick", self.t(i18n::Key::Choose), Icon::FolderOpen).clicked() {
+                    self.open_picker(false);
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.label(RichText::new(self.t(i18n::Key::Options)).size(12.0).color(MUTED));
+            ui.add_space(2.0);
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    label_small(ui, self.t(i18n::Key::Conflict));
+                    egui::ComboBox::new("policy", "")
+                        .selected_text(policy_name(self.lang, self.policy))
+                        .width(196.0)
+                        .show_ui(ui, |ui| {
+                            for p in [
+                                Policy::Ask,
+                                Policy::Overwrite,
+                                Policy::Skip,
+                                Policy::KeepBoth,
+                                Policy::Newer,
+                                Policy::Smaller,
+                            ] {
+                                if ui.selectable_label(self.policy == p, policy_name(self.lang, p)).clicked() {
+                                    self.policy = p;
+                                }
+                            }
+                        });
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    label_small(ui, self.t(i18n::Key::Limit));
+                    egui::ComboBox::new("limit", "")
+                        .selected_text(limit_name(self.lang, self.limit_bps))
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for (bps, name) in limits(self.lang) {
+                                if ui.selectable_label(self.limit_bps == bps, name).clicked() {
+                                    self.limit_bps = bps;
+                                }
+                            }
+                        });
+                });
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                label_small(ui, self.t(i18n::Key::Verify));
+                ui.add_space(6.0);
+                for (v, key) in [
+                    (Verify::None, i18n::Key::VerifyNone),
+                    (Verify::Quick, i18n::Key::VerifyQuick),
+                    (Verify::Full, i18n::Key::VerifyFull),
+                ] {
+                    if segment(ui, self.t(key), self.verify == v).clicked() {
+                        self.verify = v;
+                    }
+                }
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                label_small(ui, self.t(i18n::Key::Threads));
+                ui.add(egui::Slider::new(&mut self.threads, 1..=8).show_value(true));
+                ui.add_space(16.0);
+                label_small(ui, self.t(i18n::Key::Journal));
+                ui.checkbox(&mut self.journal_on, "");
+            });
+
+            ui.add_space(14.0);
+            self.actions(ui);
+            ui.add_space(12.0);
+            self.progress(ui);
+        });
+    }
+
+    fn actions(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let busy = self.busy();
+            let ready = !self.sources.is_empty() && !self.dest.trim().is_empty();
+            if !busy {
+                let copy = primary_button(ui, "copy", self.t(i18n::Key::Copy), Icon::Copy, ready);
+                if copy.clicked() && ready {
+                    self.start(Mode::Copy);
+                }
+                let mv = outline_button(ui, "move", self.t(i18n::Key::Move), Icon::Move);
+                if mv.clicked() && ready {
+                    self.start(Mode::Move);
+                }
+            } else {
+                let paused = self.feed.paused.load(Ordering::Relaxed);
+                let label = if paused { self.t(i18n::Key::Resume) } else { self.t(i18n::Key::Pause) };
+                let icon = if paused { Icon::Play } else { Icon::Pause };
+                if outline_button(ui, "pause", label, icon).clicked() {
+                    let now = self.feed.paused.load(Ordering::Relaxed);
+                    self.feed.paused.store(!now, Ordering::Relaxed);
+                }
+                let cancel = danger_button(ui, "cancel", self.t(i18n::Key::Cancel), Icon::X);
+                if cancel.clicked() {
+                    self.feed.cancel.store(true, Ordering::Relaxed);
+                    self.feed.paused.store(false, Ordering::Relaxed);
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !self.busy() && !self.dest.trim().is_empty() {
+                    if ghost_button(ui, "open", self.t(i18n::Key::OpenDest), Icon::FolderOpen, MUTED).clicked() {
+                        open_in_explorer(Path::new(self.dest.trim()));
+                    }
+                }
+            });
+        });
+    }
+
+    fn progress(&mut self, ui: &mut egui::Ui) {
+        let feed = self.feed.clone();
+        let phase = feed.phase();
+        let frac = feed.fraction();
+        let done = feed.done_bytes();
+        let total = feed.total_bytes();
+
+        egui::Frame::none()
+            .fill(PANEL_HI)
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::same(14.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (state, color) = match phase {
+                        Phase::Idle => (self.t(i18n::Key::Ready).to_string(), MUTED),
+                        Phase::Planning => (self.t(i18n::Key::Working).to_string(), MUTED),
+                        Phase::Working => {
+                            if feed.paused.load(Ordering::Relaxed) {
+                                (self.t(i18n::Key::Paused).to_string(), WARN)
+                            } else if self.mode == Mode::Move {
+                                (self.t(i18n::Key::Moving).to_string(), ACCENT)
+                            } else {
+                                (self.t(i18n::Key::Working).to_string(), ACCENT)
+                            }
+                        }
+                        Phase::Done => (self.t(i18n::Key::FinishedOk).to_string(), OK),
+                        Phase::Failed => (self.t(i18n::Key::FinishedBad).to_string(), ERR),
+                    };
+                    ui.label(RichText::new(state).size(13.0).strong().color(color));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.0}%", frac * 100.0))
+                                .size(22.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                    });
+                });
+
+                ui.add_space(6.0);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
+                ui.painter().rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(0x0C, 0x10, 0x18));
+                if frac > 0.0 {
+                    let mut bar = rect;
+                    bar.set_width((rect.width() * frac).max(6.0));
+                    ui.painter().rect_filled(bar, Rounding::same(6.0), ACCENT);
+                    let glow = Rect::from_min_size(
+                        Pos2::new(bar.max.x - 3.0, bar.min.y),
+                        Vec2::new(3.0, bar.height()),
+                    );
+                    ui.painter().rect_filled(glow, Rounding::same(3.0), Color32::from_rgb(0xFF, 0x9A, 0x7A));
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    stat(ui, self.t(i18n::Key::Of), &format!("{} / {}", util::human(done), util::human(total)));
+                    ui.add_space(14.0);
+                    stat(ui, self.t(i18n::Key::Speed), &format!("{}/s", util::human(feed.speed() as u64)));
+                    ui.add_space(14.0);
+                    stat(
+                        ui,
+                        self.t(i18n::Key::Remaining),
+                        &feed.eta().map(util::fmt_dur).unwrap_or_else(|| "--:--".into()),
+                    );
+                    ui.add_space(14.0);
+                    let files_done = feed.finished_files.load(Ordering::Relaxed);
+                    let planned = feed.planned_files.load(Ordering::Relaxed);
+                    stat(ui, self.t(i18n::Key::Files), &format!("{files_done} / {planned}"));
+                });
+
+                // what each worker is doing right now
+                let current = feed.current.lock().map(|c| c.clone()).unwrap_or_default();
+                if !current.is_empty() {
+                    ui.add_space(6.0);
+                    for (_, path) in current.iter().take(3) {
+                        ui.label(
+                            RichText::new(short_name(path, 64))
+                                .size(11.5)
+                                .color(MUTED)
+                                .monospace(),
+                        );
+                    }
+                }
+
+                if let Some(end) = feed.end() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        badge(ui, &format!("{} {}", end.copied, self.t(i18n::Key::Done)), OK);
+                        if end.failed > 0 {
+                            badge(ui, &format!("{} {}", end.failed, self.t(i18n::Key::FinishedBad)), ERR);
+                        }
+                        if end.skipped > 0 {
+                            badge(ui, &format!("{} {}", end.skipped, self.t(i18n::Key::SkipAll)), WARN);
+                        }
+                        ui.label(
+                            RichText::new(util::fmt_dur(end.seconds))
+                                .size(11.5)
+                                .color(MUTED),
+                        );
+                    });
+                }
+
+                let rows = feed.rows.lock().map(|r| r.clone()).unwrap_or_default();
+                if !rows.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(self.t(i18n::Key::Details)).size(11.5).color(MUTED));
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("rows")
+                        .max_height(140.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for row in rows.iter().take(80) {
+                                let (icon, color) = match row.status {
+                                    Status::Ok => (Icon::Check, OK),
+                                    Status::Skipped => (Icon::Minus, WARN),
+                                    Status::Failed => (Icon::Alert, ERR),
+                                };
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                    draw(ui.painter(), r, icon, color, 1.5);
+                                    ui.label(
+                                        RichText::new(short_name(&row.src, 52))
+                                            .size(11.5)
+                                            .color(TEXT),
+                                    );
+                                    if let Some(detail) = &row.detail {
+                                        ui.label(RichText::new(detail).size(11.0).color(ERR));
+                                    }
+                                });
+                            }
+                        });
+                }
+            });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let (text, color) = match self.feed.phase() {
+                Phase::Idle => (self.t(i18n::Key::Ready).to_string(), MUTED),
+                Phase::Planning | Phase::Working => (self.t(i18n::Key::Working).to_string(), ACCENT),
+                Phase::Done => (self.t(i18n::Key::FinishedOk).to_string(), OK),
+                Phase::Failed => (self.feed.message(), ERR),
+            };
+            ui.label(RichText::new(text).size(11.5).color(color));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(util::data_dir().join("jobs").display().to_string())
+                        .size(11.0)
+                        .color(Color32::from_rgb(0x5A, 0x64, 0x76)),
+                );
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ picker
+
+    fn open_picker(&mut self, files: bool) {
+        let start = self
+            .sources
+            .first()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let mut picker = Picker {
+            dir: start,
+            folders_only: !files,
+            entries: Vec::new(),
+            chosen: Vec::new(),
+            error: None,
+        };
+        picker.refresh();
+        self.picker = Some(picker);
+    }
+
+    fn picker_window(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
+        let mut close = false;
+        let mut take: Vec<PathBuf> = Vec::new();
+        let mut set_dest: Option<String> = None;
+
+        if let Some(p) = &mut self.picker {
+            egui::Window::new(i18n::Key::AddFiles.text(lang))
+                .collapsible(false)
+                .resizable(true)
+                .default_size([620.0, 460.0])
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ghost_button(ui, "up", "", Icon::ArrowUp, MUTED).clicked() {
+                            if let Some(parent) = p.dir.parent() {
+                                p.dir = parent.to_path_buf();
+                                p.refresh();
+                            }
+                        }
+                        ui.label(RichText::new(p.dir.display().to_string()).size(12.0).color(TEXT).monospace());
+                    });
+                    ui.separator();
+                    if let Some(err) = &p.error {
+                        ui.label(RichText::new(err).size(11.5).color(ERR));
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("picker")
+                        .max_height(300.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let entries = p.entries.clone();
+                            for e in entries {
+                                let selected = p.chosen.contains(&e.path);
+                                let label = if e.is_dir {
+                                    format!("{}/", file_name(&e.path))
+                                } else {
+                                    file_name(&e.path)
+                                };
+                                ui.horizontal(|ui| {
+                                    if e.is_dir {
+                                        let (r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                        draw(ui.painter(), r, Icon::FolderOpen, MUTED, 1.4);
+                                    } else if !p.folders_only {
+                                        let (r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                                        draw(ui.painter(), r, Icon::File, MUTED, 1.4);
+                                    }
+                                    let text = if e.is_dir && e.count.is_some() {
+                                        format!("{label}   ({})", e.count.unwrap())
+                                    } else if !e.is_dir {
+                                        format!("{label}   ({})", util::human(e.size))
+                                    } else {
+                                        label
+                                    };
+                                    let resp = ui.selectable_label(selected, RichText::new(text).size(12.5));
+                                    if resp.clicked() {
+                                        if e.is_dir {
+                                            p.dir = e.path.clone();
+                                            p.refresh();
+                                        } else if !p.folders_only {
+                                            if selected {
+                                                p.chosen.retain(|c| c != &e.path);
+                                            } else {
+                                                p.chosen.push(e.path.clone());
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if outline_button(ui, "here", i18n::Key::Choose.text(lang), Icon::FolderOpen).clicked() {
+                            set_dest = Some(p.dir.display().to_string());
+                            close = true;
+                        }
+                        if !p.folders_only
+                            && outline_button(ui, "adddir", i18n::Key::AddFolder.text(lang), Icon::FolderPlus).clicked()
+                        {
+                            take.push(p.dir.clone());
+                            close = true;
+                        }
+                        if !p.folders_only
+                            && primary_button(ui, "addsel", i18n::Key::AddFiles.text(lang), Icon::Plus, !p.chosen.is_empty())
+                                .clicked()
+                        {
+                            take.extend(p.chosen.clone());
+                            close = true;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ghost_button(ui, "close", i18n::Key::Cancel.text(lang), Icon::X, MUTED).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                });
+        }
+
+        for p in take {
+            self.add(p);
+        }
+        if let Some(d) = set_dest {
+            self.dest = d;
+        }
+        if close {
+            self.picker = None;
+        }
+    }
+}
+
+impl Picker {
+    fn refresh(&mut self) {
+        self.entries.clear();
+        self.error = None;
+        match std::fs::read_dir(&self.dir) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    let path = e.path();
+                    let meta = match std::fs::metadata(&path) {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
+                    if meta.is_dir() {
+                        let count = std::fs::read_dir(&path).map(|r| r.count()).ok();
+                        self.entries.push(Entry { path, is_dir: true, size: 0, count });
+                    } else if !self.folders_only {
+                        self.entries.push(Entry { path, is_dir: false, size: meta.len(), count: None });
+                    }
+                }
+                self.entries.sort_by(|a, b| {
+                    b.is_dir
+                        .cmp(&a.is_dir)
+                        .then_with(|| file_name(&a.path).to_lowercase().cmp(&file_name(&b.path).to_lowercase()))
+                });
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", self.dir.display())),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- widgets
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Icon {
+    Copy,
+    Move,
+    Plus,
+    FolderPlus,
+    FolderOpen,
+    Trash,
+    Play,
+    Pause,
+    X,
+    Check,
+    Minus,
+    Alert,
+    ArrowUp,
+    Download,
+    File,
+}
+
+fn text_w(ui: &egui::Ui, s: &str, size: f32) -> f32 {
+    ui.fonts(|f| {
+        f.layout_no_wrap(s.to_owned(), FontId::proportional(size), Color32::WHITE)
+            .size()
+            .x
+    })
+}
+
+fn primary_button(ui: &mut egui::Ui, id: &str, label: &str, icon: Icon, enabled: bool) -> Response {
+    let pad = 16.0;
+    let w = text_w(ui, label, 15.0) + pad * 2.0 + 26.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w.max(150.0), 44.0), Sense::click());
+    let hovered = resp.hovered() && enabled;
+    let fill = if !enabled {
+        Color32::from_rgb(0x26, 0x2C, 0x38)
+    } else if hovered {
+        Color32::from_rgb(0xFF, 0x74, 0x52)
+    } else {
+        ACCENT
+    };
+    let p = ui.painter();
+    if enabled {
+        p.rect_filled(rect.translate(Vec2::new(0.0, 2.0)), Rounding::same(12.0), Color32::from_rgb(0x40, 0x14, 0x0A));
+    }
+    p.rect_filled(rect, Rounding::same(12.0), fill);
+    let color = if enabled { Color32::WHITE } else { MUTED };
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + pad + 8.0, rect.center().y), Vec2::splat(16.0));
+    draw(p, icon_rect, icon, color, 1.7);
+    p.text(
+        Pos2::new(icon_rect.max.x + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(15.0),
+        color,
+    );
+    let _ = id;
+    resp
+}
+
+fn outline_button(ui: &mut egui::Ui, id: &str, label: &str, icon: Icon) -> Response {
+    let pad = 13.0;
+    let w = if label.is_empty() { 38.0 } else { text_w(ui, label, 13.5) + pad * 2.0 + 24.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 38.0), Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        Rounding::same(10.0),
+        if hovered { PANEL_HI } else { Color32::TRANSPARENT },
+    );
+    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0, if hovered { MUTED } else { LINE }));
+    let color = if hovered { TEXT } else { Color32::from_rgb(0xC2, 0xCA, 0xD8) };
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.min.x + pad + 7.0, rect.center().y),
+        Vec2::splat(14.0),
+    );
+    draw(p, icon_rect, icon, color, 1.5);
+    if !label.is_empty() {
+        p.text(
+            Pos2::new(icon_rect.max.x + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(13.5),
+            color,
+        );
+    }
+    let _ = id;
+    resp
+}
+
+fn danger_button(ui: &mut egui::Ui, id: &str, label: &str, icon: Icon) -> Response {
+    let pad = 13.0;
+    let w = text_w(ui, label, 13.5) + pad * 2.0 + 24.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 38.0), Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        Rounding::same(10.0),
+        if hovered { Color32::from_rgb(0x3A, 0x18, 0x1B) } else { Color32::TRANSPARENT },
+    );
+    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0, Color32::from_rgb(0x5C, 0x22, 0x26)));
+    let color = if hovered { ERR } else { Color32::from_rgb(0xD9, 0x7C, 0x80) };
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + pad + 7.0, rect.center().y), Vec2::splat(13.0));
+    draw(p, icon_rect, icon, color, 1.5);
+    p.text(
+        Pos2::new(icon_rect.max.x + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.5),
+        color,
+    );
+    let _ = id;
+    resp
+}
+
+fn ghost_button(ui: &mut egui::Ui, id: &str, label: &str, icon: Icon, tint: Color32) -> Response {
+    let pad = 9.0;
+    let tw = if label.is_empty() { 0.0 } else { text_w(ui, label, 12.5) + 6.0 };
+    let w = 26.0 + tw + pad * 2.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    if hovered {
+        p.rect_filled(rect, Rounding::same(8.0), PANEL_HI);
+    }
+    let color = if hovered { TEXT } else { tint };
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + pad + 6.0, rect.center().y), Vec2::splat(13.0));
+    draw(p, icon_rect, icon, color, 1.4);
+    if !label.is_empty() {
+        p.text(
+            Pos2::new(icon_rect.max.x + 7.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(12.5),
+            color,
+        );
+    }
+    let _ = id;
+    resp
+}
+
+fn segment(ui: &mut egui::Ui, label: &str, on: bool) -> Response {
+    let w = text_w(ui, label, 12.0) + 24.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        Rounding::same(8.0),
+        if on {
+            ACCENT_SOFT
+        } else if resp.hovered() {
+            PANEL_HI
+        } else {
+            Color32::from_rgb(0x0E, 0x12, 0x1A)
+        },
+    );
+    p.rect_stroke(
+        rect,
+        Rounding::same(8.0),
+        Stroke::new(1.0, if on { ACCENT } else { LINE }),
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.0),
+        if on { TEXT } else { MUTED },
+    );
+    resp
+}
+
+fn chip(ui: &mut egui::Ui, id: &str, label: &str, color: Color32) -> Response {
+    let w = text_w(ui, label, 11.5) + 34.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, Rounding::same(13.0), Color32::from_rgb(0x12, 0x24, 0x1E));
+    p.rect_stroke(rect, Rounding::same(13.0), Stroke::new(1.0, Color32::from_rgb(0x1E, 0x3C, 0x30)));
+    p.circle_filled(Pos2::new(rect.min.x + 13.0, rect.center().y), 3.0, color);
+    p.text(
+        Pos2::new(rect.min.x + 23.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(11.5),
+        color,
+    );
+    let _ = id;
+    resp
+}
+
+fn badge(ui: &mut egui::Ui, label: &str, color: Color32) {
+    let w = text_w(ui, label, 11.0) + 16.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, Rounding::same(6.0), color.gamma_multiply(0.18));
+    p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.0), color);
+}
+
+fn stat(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.vertical(|ui| {
+        ui.label(RichText::new(label).size(10.0).color(Color32::from_rgb(0x6B, 0x76, 0x88)));
+        ui.label(RichText::new(value).size(12.5).color(TEXT));
+    });
+}
+
+fn label_small(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).size(10.5).color(Color32::from_rgb(0x6B, 0x76, 0x88)));
+}
+
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::none()
+        .fill(PANEL)
+        .rounding(Rounding::same(14.0))
+        .stroke(Stroke::new(1.0, LINE))
+        .inner_margin(Margin::same(14.0))
+        .show(ui, add)
+        .inner
+}
+
+fn drop_zone(ui: &mut egui::Ui, hint: &str, empty: &str) {
+    let size = Vec2::new(ui.available_width(), (ui.available_height() - 8.0).max(140.0));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, Rounding::same(12.0), Color32::from_rgb(0x0D, 0x11, 0x19));
+    // dashes, drawn by hand: no dashed stroke in egui
+    let step = 10.0;
+    let stroke = Stroke::new(1.0, Color32::from_rgb(0x2A, 0x34, 0x46));
+    dash_rect(p, rect.shrink(1.0), step, stroke);
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.center().x, rect.center().y - 16.0), Vec2::splat(30.0));
+    draw(p, icon_rect, Icon::Plus, Color32::from_rgb(0x3E, 0x4A, 0x5E), 2.0);
+    p.text(
+        Pos2::new(rect.center().x, rect.center().y + 18.0),
+        Align2::CENTER_CENTER,
+        hint,
+        FontId::proportional(12.5),
+        Color32::from_rgb(0x5E, 0x6A, 0x7E),
+    );
+    p.text(
+        Pos2::new(rect.center().x, rect.center().y + 36.0),
+        Align2::CENTER_CENTER,
+        empty,
+        FontId::proportional(11.0),
+        Color32::from_rgb(0x44, 0x4E, 0x60),
+    );
+}
+
+fn dash_rect(p: &egui::Painter, rect: Rect, step: f32, stroke: Stroke) {
+    let draw_dash = |a: Pos2, b: Pos2| {
+        let len = (b - a).length();
+        let dir = (b - a) / len;
+        let mut t = 0.0;
+        while t < len {
+            let e = (t + step * 0.6).min(len);
+            p.line_segment([a + dir * t, a + dir * e], stroke);
+            t += step;
+        }
+    };
+    draw_dash(rect.left_top(), rect.right_top());
+    draw_dash(rect.right_top(), rect.right_bottom());
+    draw_dash(rect.right_bottom(), rect.left_bottom());
+    draw_dash(rect.left_bottom(), rect.left_top());
+}
+
+fn source_row(ui: &mut egui::Ui, index: usize, path: &Path, lang: Lang) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, Rounding::same(8.0), PANEL_HI);
+    }
+    let is_dir = path.is_dir();
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + 12.0, rect.center().y), Vec2::splat(15.0));
+    draw(p, icon_rect, if is_dir { Icon::FolderOpen } else { Icon::File }, MUTED, 1.4);
+    let name = file_name(path);
+    p.text(
+        Pos2::new(icon_rect.max.x + 9.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        short(&name, 42),
+        FontId::proportional(12.5),
+        TEXT,
+    );
+    let size = std::fs::metadata(path)
+        .map(|m| if m.is_dir() { format!("{}", i18n::Key::AddFolder.text(lang)) } else { util::human(m.len()) })
+        .unwrap_or_default();
+    p.text(
+        Pos2::new(rect.max.x - 26.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        size,
+        FontId::proportional(10.5),
+        Color32::from_rgb(0x6B, 0x76, 0x88),
+    );
+    if resp.hovered() {
+        let r = Rect::from_center_size(Pos2::new(rect.max.x - 9.0, rect.center().y), Vec2::splat(12.0));
+        draw(p, r, Icon::X, ERR, 1.4);
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let _ = index;
+    resp
+}
+
+// ---------------------------------------------------------------- icons, drawn
+
+fn logo(p: &egui::Painter, rect: Rect) {
+    let r = Rounding::same(rect.width() * 0.28);
+    p.rect_filled(rect, r, ACCENT);
+    let r2 = rect.shrink(rect.width() * 0.22);
+    let stroke = Stroke::new(rect.width() * 0.075, Color32::WHITE);
+    let y = r2.center().y;
+    // two stacked arrows: copy
+    p.line_segment([Pos2::new(r2.min.x, y - r2.height() * 0.16), Pos2::new(r2.max.x, y - r2.height() * 0.16)], stroke);
+    p.line_segment([Pos2::new(r2.min.x, y + r2.height() * 0.16), Pos2::new(r2.max.x, y + r2.height() * 0.16)], stroke);
+    let a = Pos2::new(r2.max.x - r2.width() * 0.06, y + r2.height() * 0.16);
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            a,
+            a + Vec2::new(-r2.width() * 0.22, -r2.height() * 0.14),
+            a + Vec2::new(-r2.width() * 0.22, r2.height() * 0.14),
+        ],
+        Color32::WHITE,
+        Stroke::NONE,
+    ));
+}
+
+fn draw(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, w: f32) {
+    let s = Stroke::new(w, color);
+    let c = rect.center();
+    let h = rect.width() / 2.0;
+    match icon {
+        Icon::Copy => {
+            let a = Rect::from_min_size(
+                Pos2::new(rect.min.x + h * 0.05, rect.min.y + h * 0.25),
+                Vec2::splat(rect.width() * 0.72),
+            );
+            let b = Rect::from_min_size(
+                Pos2::new(rect.min.x + h * 0.55, rect.min.y + h * 0.62),
+                Vec2::splat(rect.width() * 0.55),
+            );
+            p.rect_stroke(a, Rounding::same(2.0), s);
+            p.rect_filled(b, Rounding::same(2.0), color);
+        }
+        Icon::Move => {
+            p.line_segment([Pos2::new(rect.min.x + h * 0.2, c.y), Pos2::new(rect.max.x - h * 0.15, c.y)], s);
+            p.line_segment(
+                [
+                    Pos2::new(rect.max.x - h * 0.6, c.y - h * 0.42),
+                    Pos2::new(rect.max.x - h * 0.15, c.y),
+                ],
+                s,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(rect.max.x - h * 0.6, c.y + h * 0.42),
+                    Pos2::new(rect.max.x - h * 0.15, c.y),
+                ],
+                s,
+            );
+        }
+        Icon::Plus => {
+            p.line_segment([Pos2::new(c.x, rect.min.y + h * 0.2), Pos2::new(c.x, rect.max.y - h * 0.2)], s);
+            p.line_segment([Pos2::new(rect.min.x + h * 0.2, c.y), Pos2::new(rect.max.x - h * 0.2, c.y)], s);
+        }
+        Icon::Minus => {
+            p.line_segment([Pos2::new(rect.min.x + h * 0.2, c.y), Pos2::new(rect.max.x - h * 0.2, c.y)], s);
+        }
+        Icon::FolderPlus | Icon::FolderOpen => {
+            let body = Rect::from_min_size(
+                Pos2::new(rect.min.x + h * 0.05, rect.min.y + h * 0.45),
+                Vec2::new(rect.width() * 0.9, rect.height() * 0.6),
+            );
+            p.rect_stroke(body, Rounding::same(2.0), s);
+            p.line_segment(
+                [
+                    Pos2::new(rect.min.x + h * 0.18, rect.min.y + h * 0.45),
+                    Pos2::new(rect.min.x + h * 0.18, rect.min.y + h * 0.25),
+                ],
+                s,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(rect.min.x + h * 0.18, rect.min.y + h * 0.25),
+                    Pos2::new(rect.min.x + h * 1.0, rect.min.y + h * 0.25),
+                ],
+                s,
+            );
+            if icon == Icon::FolderPlus {
+                p.line_segment([Pos2::new(body.center().x, body.center().y - h * 0.2), Pos2::new(body.center().x, body.center().y + h * 0.2)], s);
+                p.line_segment([Pos2::new(body.center().x - h * 0.2, body.center().y), Pos2::new(body.center().x + h * 0.2, body.center().y)], s);
+            }
+        }
+        Icon::File => {
+            let body = rect.shrink(h * 0.25);
+            p.rect_stroke(body, Rounding::same(2.0), s);
+            p.line_segment([Pos2::new(body.min.x + h * 0.25, body.center().y), Pos2::new(body.max.x - h * 0.25, body.center().y)], Stroke::new(w * 0.8, color));
+            p.line_segment([Pos2::new(body.min.x + h * 0.25, body.center().y + h * 0.35), Pos2::new(body.max.x - h * 0.45, body.center().y + h * 0.35)], Stroke::new(w * 0.8, color));
+        }
+        Icon::Trash => {
+            p.line_segment([Pos2::new(rect.min.x + h * 0.25, rect.min.y + h * 0.35), Pos2::new(rect.max.x - h * 0.25, rect.min.y + h * 0.35)], s);
+            p.line_segment([Pos2::new(c.x - h * 0.25, rect.min.y + h * 0.2), Pos2::new(c.x + h * 0.25, rect.min.y + h * 0.2)], s);
+            p.line_segment([Pos2::new(rect.min.x + h * 0.4, rect.min.y + h * 0.35), Pos2::new(rect.min.x + h * 0.5, rect.max.y - h * 0.15)], s);
+            p.line_segment([Pos2::new(rect.max.x - h * 0.4, rect.min.y + h * 0.35), Pos2::new(rect.max.x - h * 0.5, rect.max.y - h * 0.15)], s);
+            p.line_segment([Pos2::new(rect.min.x + h * 0.5, rect.max.y - h * 0.15), Pos2::new(rect.max.x - h * 0.5, rect.max.y - h * 0.15)], s);
+        }
+        Icon::Play => {
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(rect.min.x + h * 0.35, rect.min.y + h * 0.2),
+                    Pos2::new(rect.max.x - h * 0.2, c.y),
+                    Pos2::new(rect.min.x + h * 0.35, rect.max.y - h * 0.2),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            p.line_segment([Pos2::new(c.x - h * 0.3, rect.min.y + h * 0.25), Pos2::new(c.x - h * 0.3, rect.max.y - h * 0.25)], Stroke::new(w * 1.7, color));
+            p.line_segment([Pos2::new(c.x + h * 0.3, rect.min.y + h * 0.25), Pos2::new(c.x + h * 0.3, rect.max.y - h * 0.25)], Stroke::new(w * 1.7, color));
+        }
+        Icon::X => {
+            p.line_segment([Pos2::new(rect.min.x + h * 0.35, rect.min.y + h * 0.35), Pos2::new(rect.max.x - h * 0.35, rect.max.y - h * 0.35)], s);
+            p.line_segment([Pos2::new(rect.max.x - h * 0.35, rect.min.y + h * 0.35), Pos2::new(rect.min.x + h * 0.35, rect.max.y - h * 0.35)], s);
+        }
+        Icon::Check => {
+            p.line_segment([Pos2::new(rect.min.x + h * 0.2, c.y), Pos2::new(c.x - h * 0.05, rect.max.y - h * 0.3)], Stroke::new(w * 1.2, color));
+            p.line_segment([Pos2::new(c.x - h * 0.05, rect.max.y - h * 0.3), Pos2::new(rect.max.x - h * 0.15, rect.min.y + h * 0.32)], Stroke::new(w * 1.2, color));
+        }
+        Icon::Alert => {
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(c.x, rect.min.y + h * 0.15),
+                    Pos2::new(rect.max.x - h * 0.15, rect.max.y - h * 0.2),
+                    Pos2::new(rect.min.x + h * 0.15, rect.max.y - h * 0.2),
+                ],
+                Color32::TRANSPARENT,
+                s,
+            ));
+            p.line_segment([Pos2::new(c.x, c.y - h * 0.1), Pos2::new(c.x, c.y + h * 0.28)], s);
+            p.circle_filled(Pos2::new(c.x, rect.max.y - h * 0.42), w * 0.7, color);
+        }
+        Icon::ArrowUp => {
+            p.line_segment([Pos2::new(c.x, rect.max.y - h * 0.2), Pos2::new(c.x, rect.min.y + h * 0.2)], s);
+            p.line_segment([Pos2::new(c.x - h * 0.42, c.y - h * 0.22), Pos2::new(c.x, rect.min.y + h * 0.2)], s);
+            p.line_segment([Pos2::new(c.x + h * 0.42, c.y - h * 0.22), Pos2::new(c.x, rect.min.y + h * 0.2)], s);
+        }
+        Icon::Download => {
+            p.line_segment([Pos2::new(c.x, rect.min.y + h * 0.15), Pos2::new(c.x, c.y + h * 0.3)], s);
+            p.line_segment([Pos2::new(c.x - h * 0.35, c.y), Pos2::new(c.x, c.y + h * 0.3)], s);
+            p.line_segment([Pos2::new(c.x + h * 0.35, c.y), Pos2::new(c.x, c.y + h * 0.3)], s);
+            p.line_segment([Pos2::new(rect.min.x + h * 0.2, rect.max.y - h * 0.2), Pos2::new(rect.max.x - h * 0.2, rect.max.y - h * 0.2)], s);
+        }
+    }
+}
+
+/// The window icon, built here so the program needs no image file. 64x64, rust orange, white arrows.
+fn icon() -> egui::IconData {
+    let size = 64usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    let radius = 18.0f32;
+    for y in 0..size {
+        for x in 0..size {
+            let i = (y * size + x) * 4;
+            let fx = x as f32;
+            let fy = y as f32;
+            // rounded square
+            let inside = {
+                let cx = fx.clamp(radius, size as f32 - radius);
+                let cy = fy.clamp(radius, size as f32 - radius);
+                let dx = fx - cx;
+                let dy = fy - cy;
+                dx * dx + dy * dy <= radius * radius
+            };
+            if inside {
+                rgba[i] = ACCENT.r();
+                rgba[i + 1] = ACCENT.g();
+                rgba[i + 2] = ACCENT.b();
+                rgba[i + 3] = 255;
+            }
+            // two white bars and an arrow head
+            let bar = (fy > 20.0 && fy < 26.0 && fx > 12.0 && fx < 44.0)
+                || (fy > 38.0 && fy < 44.0 && fx > 12.0 && fx < 44.0);
+            let head = fy >= 32.0 && fy <= 50.0 && (fx - 44.0).abs() <= (50.0 - fy).abs() && fx > 40.0 && fx < 52.0;
+            if bar || head {
+                rgba[i] = 255;
+                rgba[i + 1] = 255;
+                rgba[i + 2] = 255;
+                rgba[i + 3] = 255;
+            }
+        }
+    }
+    egui::IconData { width: size as u32, height: size as u32, rgba }
+}
+
+// ---------------------------------------------------------------- small helpers
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+fn short(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let keep: String = s.chars().take(max.saturating_sub(1)).collect();
+    format!("{keep}...")
+}
+
+fn short_name(p: &Path, max: usize) -> String {
+    short(&file_name(p), max)
+}
+
+fn policy_name(lang: Lang, p: Policy) -> String {
+    let key = match p {
+        Policy::Ask => i18n::Key::Understand,
+        Policy::Overwrite => i18n::Key::SelectAll,
+        Policy::Skip => i18n::Key::SkipAll,
+        Policy::KeepBoth => i18n::Key::KeepBoth,
+        Policy::Newer => i18n::Key::NewerOnly,
+        Policy::Smaller => i18n::Key::SmallerOnly,
+    };
+    key.text(lang).to_string()
+}
+
+fn limits(lang: Lang) -> Vec<(u64, String)> {
+    let none = match lang {
+        Lang::Es => "Sin limite",
+        Lang::En => "No limit",
+        Lang::De => "Kein Limit",
+        Lang::Fr => "Sans limite",
+        Lang::Pt => "Sem limite",
+        Lang::It => "Senza limite",
+        Lang::Tr => "Sinirsiz",
+    };
+    vec![
+        (0, none.to_string()),
+        (5 << 20, "5 MB/s".into()),
+        (20 << 20, "20 MB/s".into()),
+        (50 << 20, "50 MB/s".into()),
+        (100 << 20, "100 MB/s".into()),
+    ]
+}
+
+fn limit_name(lang: Lang, bps: u64) -> String {
+    limits(lang)
+        .into_iter()
+        .find(|(b, _)| *b == bps)
+        .map(|(_, n)| n)
+        .unwrap_or_else(|| "—".into())
+}
+
+fn dir_size(p: &Path, depth: usize) -> u64 {
+    if depth > 12 {
+        return 0;
+    }
+    let mut total = 0;
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            if let Ok(m) = e.metadata() {
+                total += if m.is_dir() { dir_size(&e.path(), depth + 1) } else { m.len() };
+            }
+        }
+    }
+    total
+}
+
+fn open_in_explorer(p: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(p).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+    }
+}

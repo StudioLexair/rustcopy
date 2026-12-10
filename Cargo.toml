@@ -1,19 +1,33 @@
 [package]
-name = "rustycopier"
-version = "0.1.0"
+name = "rustcopy"
+version = "0.2.0"
 edition = "2021"
-rust-version = "1.75"
-description = "A copy and move engine for Windows with a queue, verification and a resumable journal"
+rust-version = "1.85"
+description = "Copy and move with a queue, verification and a resumable journal: a window and a command line for Windows and Linux"
 license = "MIT"
-repository = "https://github.com/StudioLexair/rustycopier"
+repository = "https://github.com/StudioLexair/rustcopy"
 readme = "README.md"
 
-[[bin]]
-name = "rustycopier"
-path = "src/main.rs"
+[lib]
+name = "rustcopy"
+path = "src/lib.rs"
 
-# No dependencies on purpose: one .exe, nothing to audit, nothing to download at build time.
+[[bin]]
+name = "rustcopy"
+path = "src/bin/rustcopy.rs"
+
+[[bin]]
+name = "RustCopy"
+path = "src/bin/gui.rs"
+required-features = ["gui"]
+
+[features]
+default = []
+# The window. Off by default so the command line stays one small binary with no dependencies.
+gui = ["dep:eframe"]
+
 [dependencies]
+eframe = { version = "0.29", optional = true, default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 
 [profile.release]
 lto = true

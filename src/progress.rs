@@ -3,9 +3,11 @@
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::cli::ProgressMode;
+use crate::feed::{End, Feed, FileRow, Phase, Status};
 use crate::util::{fmt_dur, human, json};
 
 pub struct Reporter {
@@ -15,15 +17,55 @@ pub struct Reporter {
     total: u64,
     started: Instant,
     done: AtomicU64,
+    /// When the window is the one watching: every event goes here instead of the screen.
+    feed: Option<Arc<Feed>>,
 }
 
 impl Reporter {
     pub fn new(mode: ProgressMode, quiet: bool, verbose: bool, total: u64) -> Self {
-        Self { mode, quiet, verbose, total, started: Instant::now(), done: AtomicU64::new(0) }
+        Self {
+            mode,
+            quiet,
+            verbose,
+            total,
+            started: Instant::now(),
+            done: AtomicU64::new(0),
+            feed: None,
+        }
+    }
+
+    /// A reporter that writes into the window's shared state instead of the terminal.
+    pub fn with_feed(feed: Arc<Feed>, total: u64) -> Self {
+        Self {
+            mode: ProgressMode::None,
+            quiet: true,
+            verbose: false,
+            total,
+            started: Instant::now(),
+            done: AtomicU64::new(0),
+            feed: Some(feed
+            ),
+        }
     }
 
     pub fn add_bytes(&self, n: u64) {
         self.done.fetch_add(n, Ordering::Relaxed);
+        if let Some(f) = &self.feed {
+            f.add_bytes(n);
+        }
+    }
+
+    /// Which file a worker picked up, for the window's live line.
+    pub fn begin_file(&self, worker: usize, src: &Path) {
+        if let Some(f) = &self.feed {
+            f.begin_file(worker, src);
+        }
+    }
+
+    pub fn end_file(&self, worker: usize) {
+        if let Some(f) = &self.feed {
+            f.end_file(worker);
+        }
     }
 
     pub fn done(&self) -> u64 {
@@ -36,6 +78,12 @@ impl Reporter {
 
     /// The starting picture, before any byte moves.
     pub fn plan(&self, files: usize, bytes: u64, skipped: usize, missing: usize, dirs: usize, verify: &str) {
+        if let Some(f) = &self.feed {
+            f.plan(files, bytes, dirs);
+            f.set_phase(Phase::Working);
+            f.set_message(verify.to_string());
+            return;
+        }
         if self.is_json() {
             println!(
                 "{{\"event\":\"plan\",\"files\":{files},\"bytes\":{bytes},\"dirs\":{dirs},\"skipped\":{skipped},\"missing\":{missing},\"verify\":\"{verify}\"}}"
@@ -53,6 +101,20 @@ impl Reporter {
 
     /// One file finished, skipped or failed.
     pub fn file(&self, src: &Path, dst: &Path, status: &str, detail: Option<&str>) {
+        if let Some(f) = &self.feed {
+            let st = match status {
+                "ok" => Status::Ok,
+                "skip" => Status::Skipped,
+                _ => Status::Failed,
+            };
+            f.push_row(FileRow {
+                src: src.to_path_buf(),
+                dst: dst.to_path_buf(),
+                status: st,
+                detail: detail.map(|d| d.to_string()),
+            });
+            return;
+        }
         if self.is_json() {
             let err = match detail {
                 Some(d) => format!(",\"error\":\"{}\"", json(d)),
@@ -81,7 +143,7 @@ impl Reporter {
 
     /// The line that rewrites itself while the copy runs.
     pub fn tick(&self) {
-        if self.mode != ProgressMode::Plain || self.quiet {
+        if self.feed.is_some() || self.mode != ProgressMode::Plain || self.quiet {
             return;
         }
         let done = self.done();
@@ -101,7 +163,7 @@ impl Reporter {
     }
 
     pub fn clear_line(&self) {
-        if self.mode == ProgressMode::Plain && !self.quiet {
+        if self.feed.is_none() && self.mode == ProgressMode::Plain && !self.quiet {
             eprint!("\r{:80}\r", "");
             let _ = std::io::stderr().flush();
         }
@@ -110,6 +172,18 @@ impl Reporter {
     /// The last word: counts, time and where the journal is.
     pub fn end(&self, copied: usize, failed: usize, skipped: usize, journal: Option<&Path>) {
         let secs = self.started.elapsed().as_secs_f64();
+        if let Some(f) = &self.feed {
+            let cancelled = f.cancel.load(std::sync::atomic::Ordering::Relaxed);
+            f.finish(End {
+                copied,
+                failed,
+                skipped,
+                bytes: f.done_bytes(),
+                seconds: secs,
+                cancelled,
+            });
+            return;
+        }
         let bytes = self.done();
         if self.is_json() {
             let j = match journal {

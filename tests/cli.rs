@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_rustycopier");
+const BIN: &str = env!("CARGO_BIN_EXE_rustcopy");
 
 struct Scratch(PathBuf);
 
@@ -69,7 +69,7 @@ fn part_files(dir: &Path) -> usize {
             let p = e.path();
             if p.is_dir() {
                 n += part_files(&p);
-            } else if p.to_string_lossy().contains("rustycopier-part") {
+            } else if p.to_string_lossy().contains("rustcopy-part") {
                 n += 1;
             }
         }
@@ -255,10 +255,10 @@ fn bad_usage_exits_2_with_a_hint() {
 fn help_and_version_work() {
     let help = run(&["--help"], None);
     assert_eq!(help.code, 0);
-    assert!(help.stdout.contains("rustycopier cp --dest"));
+    assert!(help.stdout.contains("rustcopy cp --dest"));
     let version = run(&["--version"], None);
     assert_eq!(version.code, 0);
-    assert!(version.stdout.starts_with("rustycopier 0.1.0"));
+    assert!(version.stdout.starts_with("rustcopy "));
 }
 
 #[test]

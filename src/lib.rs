@@ -1,46 +1,47 @@
-//! rustycopier: a copy and move engine with a queue, verification and a resumable journal.
+//! RustCopy: a copy and move engine with a queue, verification and a resumable journal.
 //!
-//! Built to be driven by a file manager (rustyfiles calls it with `--from-list -` and
-//! `--progress json`) and to be pleasant by hand.
+//! The engine lives here as a library so three things can share it: the command line
+//! (`bin/rustcopy.rs`), the window (`bin/gui.rs`) and any file manager that calls the
+//! command line with `--from-list -` and `--progress json` (rustyfiles, for one).
 
-mod cli;
-mod engine;
-mod journal;
-mod plan;
-mod progress;
-mod results;
-mod util;
-mod verify;
+pub mod cli;
+pub mod detect;
+pub mod engine;
+pub mod feed;
+pub mod i18n;
+pub mod journal;
+pub mod plan;
+pub mod progress;
+pub mod results;
+pub mod update;
+pub mod util;
+pub mod verify;
 
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use cli::{Args, ListSep, Mode, Parsed, ProgressMode};
-use engine::Options;
-use plan::{ConsoleAsker, Job, Policy};
-use progress::Reporter;
+use crate::cli::{Args, ListSep, Mode, Parsed, ProgressMode};
+use crate::engine::Options;
+use crate::plan::{ConsoleAsker, Job, Policy};
+use crate::progress::Reporter;
 
-fn main() {
-    std::process::exit(real_main());
-}
-
-fn real_main() -> i32 {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+/// Runs the command line. Returns the process exit code: 0 fine, 1 failures, 2 usage, 3 aborted.
+pub fn run_cli(argv: Vec<String>) -> i32 {
     match cli::parse(argv) {
         Ok(Parsed::Help) => {
             print!("{}", cli::USAGE);
             0
         }
         Ok(Parsed::Version) => {
-            println!("rustycopier {}", env!("CARGO_PKG_VERSION"));
+            println!("rustcopy {}", env!("CARGO_PKG_VERSION"));
             0
         }
         Ok(Parsed::Run(args)) => run(*args),
         Err(e) => {
-            eprintln!("rustycopier: {e}");
-            eprintln!("prueba: rustycopier --help");
+            eprintln!("rustcopy: {e}");
+            eprintln!("prueba: rustcopy --help");
             2
         }
     }
@@ -51,10 +52,10 @@ fn run(mut args: Args) -> i32 {
 
     // ---- the plan (or the journal we are resuming) -------------------------------------------
     let (job, already_done, dest_for_journal, mode) = match &args.resume {
-        Some(path) => match journal::load(path) {
+        Some(path) => match crate::journal::load(path) {
             Ok(loaded) => {
                 if loaded.finished {
-                    eprintln!("rustycopier: {} ya estaba terminado", path.display());
+                    eprintln!("rustcopy: {} ya estaba terminado", path.display());
                 }
                 let total: u64 = loaded.pairs.iter().map(|p| p.size).sum();
                 let job = Job {
@@ -68,7 +69,7 @@ fn run(mut args: Args) -> i32 {
                 (job, done, loaded.dest, mode)
             }
             Err(e) => {
-                eprintln!("rustycopier: no se pudo leer el diario {}: {e}", path.display());
+                eprintln!("rustcopy: no se pudo leer el diario {}: {e}", path.display());
                 return 2;
             }
         },
@@ -76,19 +77,19 @@ fn run(mut args: Args) -> i32 {
             let sources = match collect_sources(&args) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("rustycopier: {e}");
+                    eprintln!("rustcopy: {e}");
                     return 2;
                 }
             };
             if sources.is_empty() {
-                eprintln!("rustycopier: no hay origenes");
+                eprintln!("rustcopy: no hay origenes");
                 return 2;
             }
             let dest = args.dest.clone().unwrap_or_default();
             // --dry-run keeps its promise: no folder is created either.
             if !args.dry_run {
                 if let Err(e) = std::fs::create_dir_all(&dest) {
-                    eprintln!("rustycopier: no se pudo preparar el destino {}: {e}", dest.display());
+                    eprintln!("rustcopy: no se pudo preparar el destino {}: {e}", dest.display());
                     return 1;
                 }
             }
@@ -98,7 +99,7 @@ fn run(mut args: Args) -> i32 {
             if was_ask && !can_ask {
                 args.policy = Policy::Skip;
             }
-            match plan::build(&sources, &dest, args.policy, &mut asker) {
+            match crate::plan::build(&sources, &dest, args.policy, &mut asker) {
                 Ok(job) => {
                     if was_ask && !can_ask && job.skipped > 0 {
                         eprintln!(
@@ -109,7 +110,7 @@ fn run(mut args: Args) -> i32 {
                     (job, HashSet::new(), dest, args.mode.unwrap_or(Mode::Copy))
                 }
                 Err(e) => {
-                    eprintln!("rustycopier: {e}");
+                    eprintln!("rustcopy: {e}");
                     return 3;
                 }
             }
@@ -139,18 +140,18 @@ fn run(mut args: Args) -> i32 {
     }
 
     // ---- the journal -------------------------------------------------------------------------
-    let journal_dir = args.journal_dir.clone().unwrap_or_else(|| util::data_dir().join("jobs"));
+    let journal_dir = args.journal_dir.clone().unwrap_or_else(|| crate::util::data_dir().join("jobs"));
     let journal = if args.no_journal {
         None
     } else {
         let made = match (&args.resume, mode) {
-            (Some(path), _) => journal::Journal::reopen(path),
-            (None, m) => journal::Journal::create(&journal_dir, m.word(), &dest_for_journal, &job.pairs),
+            (Some(path), _) => crate::journal::Journal::reopen(path),
+            (None, m) => crate::journal::Journal::create(&journal_dir, m.word(), &dest_for_journal, &job.pairs),
         };
         match made {
             Ok(j) => Some(j),
             Err(e) => {
-                eprintln!("rustycopier: no se pudo escribir el diario: {e} (seguimos, pero sin reanudar)");
+                eprintln!("rustcopy: no se pudo escribir el diario: {e} (seguimos, pero sin reanudar)");
                 None
             }
         }
@@ -159,10 +160,10 @@ fn run(mut args: Args) -> i32 {
     let journal = Mutex::new(journal);
 
     let results = match &args.results {
-        Some(path) => match results::Results::open(path) {
+        Some(path) => match crate::results::Results::open(path) {
             Ok(r) => Some(r),
             Err(e) => {
-                eprintln!("rustycopier: no se pudo abrir {}: {e}", path.display());
+                eprintln!("rustcopy: no se pudo abrir {}: {e}", path.display());
                 return 2;
             }
         },
@@ -181,17 +182,15 @@ fn run(mut args: Args) -> i32 {
         args.verify.word(),
     );
 
-    let opts = Options {
-        threads: args.threads,
-        verify: args.verify,
-        limit_bps: args.limit_bps,
-        move_mode: mode == Mode::Move,
-    };
+    let mut opts = Options::new(args.threads, args.verify, args.limit_bps, mode == Mode::Move);
+    // The command line has no buttons: a signal handler elsewhere can still flip these.
+    opts.cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    opts.paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-    let outcome = engine::run(&job, &opts, &reporter, &journal, &results, already_done);
+    let outcome = crate::engine::run(&job, &opts, &reporter, &journal, &results, already_done);
 
     if opts.move_mode {
-        engine::tidy_sources(&job);
+        crate::engine::tidy_sources(&job);
     }
 
     if let Some(j) = journal.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -228,8 +227,8 @@ fn dry_run(job: &Job, args: &Args, mode: Mode) -> i32 {
         for p in &job.pairs {
             println!(
                 "{{\"event\":\"plan-file\",\"src\":\"{}\",\"dst\":\"{}\",\"bytes\":{}}}",
-                util::json(&p.src.to_string_lossy()),
-                util::json(&p.dst.to_string_lossy()),
+                crate::util::json(&p.src.to_string_lossy()),
+                crate::util::json(&p.dst.to_string_lossy()),
                 p.size
             );
         }
@@ -246,7 +245,7 @@ fn dry_run(job: &Job, args: &Args, mode: Mode) -> i32 {
         "se {}ian {} ficheros ({}) y {} carpetas en total; {} omitidos por conflicto",
         if mode == Mode::Move { "mover" } else { "copiar" },
         dest_count,
-        util::human(job.total),
+        crate::util::human(job.total),
         job.dirs.len(),
         job.skipped
     );

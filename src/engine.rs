@@ -1,7 +1,7 @@
 //! The copy itself: N workers, one queue, a speed limit, optional verification, and a journal mark
 //! per finished file.
 //!
-//! Files are written to a hidden `.<name>.rustycopier-part` next to the destination and renamed only
+//! Files are written to a hidden `.<name>.rustcopy-part` next to the destination and renamed only
 //! when they are complete and verified, so a crash never leaves a half file looking like a whole one.
 
 use std::collections::HashSet;
@@ -27,7 +27,27 @@ pub struct Options {
     pub verify: Verify,
     pub limit_bps: u64,
     pub move_mode: bool,
+    /// Set from the window's Cancel button (or a signal handler): the next chunk stops the copy.
+    pub cancel: std::sync::Arc<AtomicBool>,
+    /// While set, workers sleep between chunks and the copy holds still.
+    pub paused: std::sync::Arc<AtomicBool>,
 }
+
+impl Options {
+    pub fn new(threads: usize, verify: Verify, limit_bps: u64, move_mode: bool) -> Self {
+        Self {
+            threads,
+            verify,
+            limit_bps,
+            move_mode,
+            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            paused: std::sync::Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+/// How a worker says "the user asked us to stop", which is not a failure to report.
+const CANCELLED: &str = "\u{0}cancelled";
 
 #[derive(Debug, Default)]
 pub struct Outcome {
@@ -36,6 +56,7 @@ pub struct Outcome {
     pub skipped: usize,
     /// Pairs a previous run of the same journal had already finished.
     pub already: usize,
+    pub cancelled: bool,
     pub errors: Vec<(PathBuf, String)>,
 }
 
@@ -141,8 +162,9 @@ pub fn run(
         });
 
         let workers = opts.threads.max(1).min(job.pairs.len().max(1));
-        for _ in 0..workers {
-            s.spawn(|| worker(&shared));
+        let shared_ref = &shared;
+        for id in 0..workers {
+            s.spawn(move || worker(shared_ref, id));
         }
 
         // The ticker exits when `running` goes false; the workers are joined by the scope.
@@ -157,12 +179,16 @@ pub fn run(
         failed: shared.failed.load(Ordering::Relaxed),
         skipped: job.skipped,
         already,
+        cancelled: opts.cancel.load(Ordering::Relaxed),
         errors,
     }
 }
 
-fn worker(sh: &Shared<'_>) {
+fn worker(sh: &Shared<'_>, id: usize) {
     loop {
+        if sh.opts.cancel.load(Ordering::Relaxed) {
+            return;
+        }
         let i = sh.next.fetch_add(1, Ordering::Relaxed);
         if i >= sh.job.pairs.len() {
             return;
@@ -171,7 +197,10 @@ fn worker(sh: &Shared<'_>) {
             continue;
         }
         let pair = &sh.job.pairs[i];
-        match copy_one(pair, sh) {
+        sh.rep.begin_file(id, &pair.src);
+        let result = copy_one(pair, sh);
+        sh.rep.end_file(id);
+        match result {
             Ok(()) => {
                 sh.copied.fetch_add(1, Ordering::Relaxed);
                 sh.rep.file(&pair.src, &pair.dst, "ok", None);
@@ -188,6 +217,7 @@ fn worker(sh: &Shared<'_>) {
                     }
                 }
             }
+            Err(e) if e == CANCELLED => return,
             Err(e) => {
                 sh.failed.fetch_add(1, Ordering::Relaxed);
                 sh.rep.file(&pair.src, &pair.dst, "fail", Some(&e));
@@ -219,6 +249,19 @@ fn copy_one(p: &Pair, sh: &Shared<'_>) -> Result<(), String> {
         let mut buf = vec![0u8; CHUNK];
         let mut written: u64 = 0;
         loop {
+            if sh.opts.cancel.load(Ordering::Relaxed) {
+                drop(writer);
+                let _ = fs::remove_file(&part);
+                return Err(CANCELLED.to_string());
+            }
+            while sh.opts.paused.load(Ordering::Relaxed) {
+                if sh.opts.cancel.load(Ordering::Relaxed) {
+                    drop(writer);
+                    let _ = fs::remove_file(&part);
+                    return Err(CANCELLED.to_string());
+                }
+                thread::sleep(Duration::from_millis(60));
+            }
             let n = match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,

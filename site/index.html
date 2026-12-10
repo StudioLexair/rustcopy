@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustCopy — copiar y mover sin esperas</title>
+<meta name="description" content="RustCopy: copiador y movedor de archivos para Windows y Linux con cola, verificación, pausa y diario reanudable. Ventana en 7 idiomas y línea de comandos.">
+<meta name="theme-color" content="#080A0F">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23FF5C38'/%3E%3Cg stroke='%23fff' stroke-width='4.2' stroke-linecap='round'%3E%3Cpath d='M14 24H50'/%3E%3Cpath d='M14 40H50'/%3E%3C/g%3E%3Cpath d='M42 34l8 6-8 6z' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#080A0F; --panel:#0F141D; --panel2:#141B26; --panel3:#1A2231;
+    --line:#212B3A; --line2:#2B3648;
+    --text:#E9EEF7; --muted:#8A95A8; --muted2:#5F6A7C;
+    --accent:#FF5C38; --accent-hi:#FF7A50; --accent-soft:rgba(255,92,56,.12);
+    --ok:#35C08A; --warn:#F0A93B; --err:#F2555A;
+    --r:14px; --r-sm:10px; --max:1120px;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--text);font-family:var(--font);
+    -webkit-font-smoothing:antialiased;line-height:1.55;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+  .mono{font-family:var(--mono)}
+
+  /* ---------- header ---------- */
+  header{position:sticky;top:0;z-index:40;background:rgba(8,10,15,.82);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  .bar{display:flex;align-items:center;gap:16px;height:68px}
+  .brand{display:flex;align-items:center;gap:11px;font-weight:650;font-size:17px;letter-spacing:-.01em}
+  .brand svg{width:32px;height:32px;display:block}
+  .ver{font-size:11px;color:var(--accent);border:1px solid rgba(255,92,56,.35);background:var(--accent-soft);
+       padding:2px 8px;border-radius:999px;font-weight:600;letter-spacing:.02em}
+  nav{display:flex;gap:24px;margin-left:26px;font-size:13.5px;color:var(--muted)}
+  nav a:hover{color:var(--text)}
+  .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  select{appearance:none;background:var(--panel2);color:var(--muted);border:1px solid var(--line);
+         border-radius:9px;padding:7px 26px 7px 10px;font-size:12.5px;font-family:var(--font);cursor:pointer;
+         background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%238A95A8'/%3E%3C/svg%3E");
+         background-repeat:no-repeat;background-position:right 9px center}
+  select:hover{color:var(--text);border-color:var(--line2)}
+  .ghost{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);
+         color:var(--text);border-radius:9px;padding:8px 13px;font-size:12.5px;cursor:pointer;transition:.15s}
+  .ghost:hover{border-color:var(--line2);background:var(--panel3)}
+  .ghost svg{width:14px;height:14px}
+
+  /* ---------- hero ---------- */
+  .hero{position:relative;padding:74px 0 34px;overflow:hidden}
+  .hero:before{content:"";position:absolute;inset:-30% 30% 40% -10%;
+    background:radial-gradient(52% 60% at 30% 30%,rgba(255,92,56,.20),transparent 70%);pointer-events:none}
+  .hero:after{content:"";position:absolute;inset:-10% -20% 40% 55%;
+    background:radial-gradient(46% 56% at 60% 40%,rgba(90,130,255,.10),transparent 70%);pointer-events:none}
+  .hero-in{position:relative;display:grid;grid-template-columns:1.02fr .98fr;gap:52px;align-items:center}
+  .kicker{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
+    border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--panel)}
+  .kicker b{color:var(--ok);font-weight:600}
+  h1{font-size:clamp(34px,4.3vw,54px);line-height:1.04;letter-spacing:-.035em;margin:20px 0 16px;font-weight:680}
+  h1 em{font-style:normal;color:var(--accent)}
+  .sub{font-size:17px;color:var(--muted);max-width:33em;margin:0 0 28px}
+  .dl{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+  .btn{display:inline-flex;align-items:center;gap:10px;border-radius:12px;padding:0 20px;height:50px;
+    font-size:14.5px;font-weight:600;cursor:pointer;border:1px solid transparent;transition:.16s;white-space:nowrap}
+  .btn svg{width:18px;height:18px}
+  .btn-main{background:linear-gradient(180deg,var(--accent-hi),var(--accent));color:#fff;
+    box-shadow:0 8px 24px -10px rgba(255,92,56,.9)}
+  .btn-main:hover{filter:brightness(1.06);transform:translateY(-1px)}
+  .btn-alt{background:var(--panel2);border-color:var(--line);color:var(--text)}
+  .btn-alt:hover{background:var(--panel3);border-color:var(--line2)}
+  .btn small{font-weight:500;color:rgba(255,255,255,.72);font-size:11.5px;margin-left:2px}
+  .btn-alt small{color:var(--muted)}
+  .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:16px;font-size:12.5px;color:var(--muted2)}
+  .meta span{display:inline-flex;align-items:center;gap:6px}
+  .meta svg{width:13px;height:13px;color:var(--ok)}
+
+  /* ---------- window mock ---------- */
+  .mock{position:relative;border-radius:16px;border:1px solid var(--line);background:var(--panel);
+    box-shadow:0 40px 90px -50px rgba(0,0,0,.95),0 0 0 1px rgba(255,255,255,.02) inset;overflow:hidden}
+  .mock-bar{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);background:#0C1119}
+  .dot{width:9px;height:9px;border-radius:50%;background:#2C3648}
+  .mock-title{margin-left:8px;font-size:11.5px;color:var(--muted2)}
+  .mock-body{display:grid;grid-template-columns:1fr 1.25fr;gap:10px;padding:12px}
+  .pane{background:#0E141E;border:1px solid var(--line);border-radius:10px;padding:10px}
+  .pane h4{margin:0 0 8px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted2);font-weight:600}
+  .row{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:7px}
+  .row:nth-child(odd){background:rgba(255,255,255,.018)}
+  .ic{width:13px;height:13px;border-radius:3px;border:1.4px solid var(--muted2);flex:none}
+  .ic.folder{border-color:#6C7A92;border-top-left-radius:1px}
+  .bar-l{height:6px;border-radius:4px;background:#1B2331;flex:1}
+  .bar-l span{display:block;height:6px;border-radius:4px;background:#222C3D}
+  .p-main{display:flex;flex-direction:column;gap:10px}
+  .dest{display:flex;align-items:center;gap:8px;background:#0A0F16;border:1px solid var(--line);
+    border-radius:8px;padding:8px 10px;font-size:11px;color:#C3CBDA;font-family:var(--mono)}
+  .pct{display:flex;align-items:baseline;justify-content:space-between}
+  .pct b{font-size:26px;letter-spacing:-.03em}
+  .pct span{font-size:11px;color:var(--accent);font-weight:600}
+  .track{height:9px;border-radius:6px;background:#0A0F16;overflow:hidden}
+  .track i{display:block;height:100%;width:64%;border-radius:6px;
+    background:linear-gradient(90deg,var(--accent),#FF9A7A);box-shadow:0 0 14px rgba(255,92,56,.55)}
+  .stats{display:flex;gap:14px;font-size:10.5px;color:var(--muted2)}
+  .stats b{display:block;color:#D6DEEB;font-size:11.5px;font-weight:600}
+  .mock-actions{display:flex;gap:8px;margin-top:2px}
+  .chip{font-size:10.5px;border-radius:7px;padding:6px 12px;border:1px solid var(--line);
+    color:#C3CBDA;background:#111823}
+  .chip.primary{background:linear-gradient(180deg,var(--accent-hi),var(--accent));border:0;color:#fff;font-weight:600}
+  .chip.danger{border-color:#3A1E22;color:#DE8A8F;background:transparent}
+
+  /* ---------- sections ---------- */
+  section{padding:64px 0}
+  .sec-head{max-width:44em;margin-bottom:34px}
+  .sec-head h2{font-size:clamp(24px,2.6vw,32px);letter-spacing:-.03em;margin:0 0 10px;font-weight:660}
+  .sec-head p{margin:0;color:var(--muted);font-size:15px}
+  .eyebrow{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:12px}
+
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:22px;transition:.16s}
+  .card:hover{border-color:var(--line2);background:var(--panel2)}
+  .card .ico{width:38px;height:38px;border-radius:11px;background:var(--accent-soft);border:1px solid rgba(255,92,56,.22);
+    display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+  .card .ico svg{width:19px;height:19px;color:var(--accent)}
+  .card h3{margin:0 0 7px;font-size:15.5px;font-weight:620;letter-spacing:-.01em}
+  .card p{margin:0;color:var(--muted);font-size:13.5px}
+
+  /* ---------- versions ---------- */
+  .vlist{display:flex;flex-direction:column;gap:14px}
+  .v{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px}
+  .v.top{border-color:rgba(255,92,56,.32);background:
+     linear-gradient(180deg,rgba(255,92,56,.06),transparent 60%),var(--panel)}
+  .v-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .v-tag{font-size:15px;font-weight:650;letter-spacing:-.01em}
+  .pill{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+    border-radius:999px;padding:3px 9px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(255,92,56,.3)}
+  .v-date{font-size:12px;color:var(--muted2);margin-left:auto;font-family:var(--mono)}
+  .v-notes{color:var(--muted);font-size:13.5px;margin:10px 0 16px;max-width:62em}
+  .assets{display:flex;flex-wrap:wrap;gap:9px}
+  .asset{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel2);
+    border-radius:9px;padding:8px 12px;font-size:12.5px;color:var(--text);transition:.15s}
+  .asset:hover{border-color:rgba(255,92,56,.45);background:var(--panel3)}
+  .asset svg{width:14px;height:14px;color:var(--muted)}
+  .asset b{font-weight:600}
+  .asset span{color:var(--muted2);font-size:11px;font-family:var(--mono)}
+  .asset.main{border-color:rgba(255,92,56,.4)}
+  .asset.main svg{color:var(--accent)}
+  .loading{color:var(--muted2);font-size:13px}
+
+  /* ---------- updates / rustyfiles ---------- */
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:26px}
+  .panel h3{margin:0 0 12px;font-size:17px;letter-spacing:-.01em}
+  .panel p{color:var(--muted);font-size:14px;margin:0 0 14px}
+  pre{margin:0;background:#080C12;border:1px solid var(--line);border-radius:10px;padding:14px 16px;
+    font-family:var(--mono);font-size:12px;color:#C3CBDA;overflow-x:auto;line-height:1.7}
+  pre .c{color:#5F6A7C}
+  pre .k{color:var(--accent-hi)}
+  .note{font-size:12.5px;color:var(--muted2);margin-top:12px}
+  .note a{color:var(--accent)}
+
+  footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--muted2);font-size:12.5px}
+  footer .rowf{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+  footer a:hover{color:var(--text)}
+  .sep{opacity:.35}
+
+  @media (max-width:980px){
+    .hero-in{grid-template-columns:1fr;gap:34px}
+    .grid{grid-template-columns:1fr 1fr}
+    .two{grid-template-columns:1fr}
+    nav{display:none}
+  }
+  @media (max-width:640px){
+    .grid{grid-template-columns:1fr}
+    .btn{width:100%;justify-content:center}
+    section{padding:48px 0}
+    .v-date{margin-left:0}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top" aria-label="RustCopy">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#FF7A50"/><stop offset="1" stop-color="#E8451F"/></linearGradient></defs>
+        <rect width="64" height="64" rx="18" fill="url(#lg)"/>
+        <g stroke="#fff" stroke-width="4.2" stroke-linecap="round"><path d="M14 24H50"/><path d="M14 40H50"/></g>
+        <path d="M42 34l8 6-8 6z" fill="#fff"/></svg>
+      RustCopy <span class="ver" id="verChip">v0.2.0</span>
+    </a>
+    <nav>
+      <a href="#ventana" data-i18n="nav_what">Qué hace</a>
+      <a href="#versiones" data-i18n="nav_versions">Versiones</a>
+      <a href="#actualizaciones" data-i18n="nav_updates">Actualizaciones</a>
+      <a href="#rustyfiles" data-i18n="nav_rusty">rustyfiles</a>
+    </nav>
+    <div class="right">
+      <select id="lang" aria-label="Language">
+        <option value="es">Español</option><option value="en">English</option>
+        <option value="de">Deutsch</option><option value="fr">Français</option>
+        <option value="pt">Português</option><option value="it">Italiano</option>
+        <option value="tr">Türkçe</option>
+      </select>
+      <a class="ghost" href="https://github.com/StudioLexair/rustcopy" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A7.995 7.995 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        GitHub
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap hero">
+    <div class="hero-in">
+      <div>
+        <div class="kicker"><b id="kickerDot">●</b> <span data-i18n="kicker">Gratis, MIT, sin instalar nada</span></div>
+        <h1 data-i18n-html="hero_title">Copiar y mover,<br><em>sin esperas</em></h1>
+        <p class="sub" data-i18n="hero_sub">Un copiador pensado para el trabajo pesado: cola, conflictos resueltos de antemano, verificación byte a byte y un diario que reanuda la copia si se corta la luz. Con ventana propia y línea de comandos.</p>
+        <div class="dl">
+          <a class="btn btn-main" id="dlMain" href="#versiones">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
+            <span data-i18n="dl_main">Descargar para Windows</span> <small id="dlMainSize"></small>
+          </a>
+          <a class="btn btn-alt" href="#versiones">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
+            <span data-i18n="dl_all">Todas las versiones</span>
+          </a>
+        </div>
+        <div class="meta">
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg> <span data-i18n="meta1">Un solo archivo, sin instalador</span></span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg> <span data-i18n="meta2">Windows y Linux</span></span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12l5 5L20 6"/></svg> <span data-i18n="meta3">7 idiomas</span></span>
+        </div>
+      </div>
+
+      <!-- la ventana, dibujada: esto es lo que se descarga -->
+      <div class="mock" aria-hidden="true">
+        <div class="mock-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i>
+          <span class="mock-title">RustCopy</span></div>
+        <div class="mock-body">
+          <div class="pane">
+            <h4 data-i18n="mock_src">Origen</h4>
+            <div class="row"><i class="ic folder"></i><div class="bar-l"><span style="width:74%"></span></div></div>
+            <div class="row"><i class="ic folder"></i><div class="bar-l"><span style="width:52%"></span></div></div>
+            <div class="row"><i class="ic"></i><div class="bar-l"><span style="width:88%"></span></div></div>
+            <div class="row"><i class="ic"></i><div class="bar-l"><span style="width:41%"></span></div></div>
+            <div class="row"><i class="ic"></i><div class="bar-l"><span style="width:66%"></span></div></div>
+            <div class="row"><i class="ic folder"></i><div class="bar-l"><span style="width:58%"></span></div></div>
+          </div>
+          <div class="pane p-main">
+            <h4 data-i18n="mock_dst">Destino</h4>
+            <div class="dest"><span>D:\</span><span style="color:#8A95A8">backup\2026</span></div>
+            <div class="pct"><b>64%</b><span data-i18n="mock_state">copiando</span></div>
+            <div class="track"><i></i></div>
+            <div class="stats">
+              <div><span data-i18n="mock_total">copiado</span><b>12.4 / 19.3 GB</b></div>
+              <div><span data-i18n="mock_speed">velocidad</span><b>214 MB/s</b></div>
+              <div><span data-i18n="mock_left">queda</span><b>0:32</b></div>
+            </div>
+            <div class="mock-actions">
+              <span class="chip primary" data-i18n="mock_copy">Copiar</span>
+              <span class="chip" data-i18n="mock_move">Mover</span>
+              <span class="chip danger" data-i18n="mock_cancel">Cancelar</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section id="ventana">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="eyebrow" data-i18n="feat_eyebrow">El motor</div>
+        <h2 data-i18n="feat_title">Lo que otros copiadores dan por hecho, aquí está escrito</h2>
+        <p data-i18n="feat_sub">Nada de barras que se quedan clavadas ni copias que empiezan de cero tras un corte. Cada decisión se toma antes de mover un solo byte.</p>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></div>
+          <h3 data-i18n="f1_t">Cola con varios archivos a la vez</h3>
+          <p data-i18n="f1_d">Hasta 8 ficheros en paralelo, y cada uno se escribe en un archivo temporal que solo se renombra cuando está completo. Nunca queda medio archivo con pinta de entero.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3 data-i18n="f2_t">Verificación de verdad</h3>
+          <p data-i18n="f2_d">Rápida (tamaño y fecha) o completa: relee el destino y lo compara byte a byte con el original. Si algo no cuadra, lo dice y borra el intento.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+          <h3 data-i18n="f3_t">Diario reanudable</h3>
+          <p data-i18n="f3_d">Cada archivo terminado queda anotado. Si se corta la luz o cierras a lo bruto, <span class="mono">rustcopy resume</span> sigue donde se quedó en vez de empezar de nuevo.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/><path d="M17 17l3-3-3-3" transform="translate(0 3)"/></svg></div>
+          <h3 data-i18n="f4_t">Conflictos sin sorpresas</h3>
+          <p data-i18n="f4_d">Preguntar, reemplazar, omitir, conservar ambos, solo si es más nuevo o solo si el destino está incompleto. Se decide en el plan, no a mitad de la copia.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M13 3L4 14h6l-1 7 9-11h-6z"/></svg></div>
+          <h3 data-i18n="f5_t">Límite y control</h3>
+          <p data-i18n="f5_d">Freno de velocidad global, pausa que detiene de verdad y cancelar que limpia lo empezado. Para que copiar no se coma la tarde ni tu conexión.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 12h4l2-6 3 12 2-6h7"/></svg></div>
+          <h3 data-i18n="f6_t">Hecho para otro programa</h3>
+          <p data-i18n="f6_d">La línea de comandos habla JSON y acepta la selección por <span class="mono">stdin</span>: 20.000 archivos no chocan con el límite de Windows. Así se engancha a rustyfiles.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="versiones">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="eyebrow" data-i18n="ver_eyebrow">Descargas</div>
+        <h2 data-i18n="ver_title">Versiones</h2>
+        <p data-i18n="ver_sub">Cada versión, con sus archivos por plataforma. La lista se actualiza sola en cada publicación, y el programa comprueba si hay una nueva cuando se lo pides.</p>
+      </div>
+      <div class="vlist" id="vlist"><div class="loading" data-i18n="loading">Cargando versiones…</div></div>
+      <p class="note"><span data-i18n="ver_note">Publicado automáticamente por GitHub Actions al etiquetar una versión.</span>
+        <a href="https://github.com/StudioLexair/rustcopy/releases" target="_blank" rel="noopener" data-i18n="ver_releases">Ver todas en GitHub</a></p>
+    </div>
+  </section>
+
+  <section id="actualizaciones">
+    <div class="wrap">
+      <div class="two">
+        <div class="panel">
+          <div class="eyebrow" data-i18n="up_eyebrow">Actualizaciones</div>
+          <h3 data-i18n="up_title">Avisa, pero solo si preguntas</h3>
+          <p data-i18n="up_desc">En la ventana hay un botón <span class="mono">Buscar actualizaciones</span>. Cuando lo pulsas, el programa lee un único archivo de esta web y compara números de versión. No hay telemetría, ni comprobaciones en segundo plano, ni identificadores.</p>
+          <pre><span class="c">// lo único que se descarga al comprobar</span>
+<span class="k">GET</span> https://rustcopy.pages.dev/versions.json
+{ <span class="k">"latest"</span>: "v0.2.0", "all": [ … ] }</pre>
+          <p class="note"><span data-i18n="up_note">Misma fuente que usa esta página para pintar los botones de descarga.</span></p>
+        </div>
+        <div class="panel" id="rustyfiles">
+          <div class="eyebrow" data-i18n="rx_eyebrow">Integración</div>
+          <h3 data-i18n="rx_title">Si usas rustyfiles, ya está pensado</h3>
+          <p data-i18n="rx_desc">rustyfiles es un gestor de archivos en Rust con su propio motor de copia. RustCopy puede ser su motor externo: la ventana detecta si está instalado y te da la ruta lista para pegar.</p>
+          <pre><span class="c"># prueba rápida, sin tocar nada</span>
+<span class="k">set</span> RUSTYFILES_COPIER=C:\tools\RustCopy.exe
+
+rustcopy cp --dest "D:\backup" --from-list - \
+  --on-conflict keep-both --progress json</pre>
+          <p class="note"><a href="https://github.com/StudioLexair/rustcopy/blob/main/docs/INTEGRACION-rustyfiles.md" target="_blank" rel="noopener" data-i18n="rx_link">El parche de tres puntos, explicado</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap rowf">
+    <span>© 2026 StudioLexair</span><span class="sep">·</span>
+    <a href="https://github.com/StudioLexair/rustcopy/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a><span class="sep">·</span>
+    <a href="https://github.com/StudioLexair/rustcopy" target="_blank" rel="noopener">GitHub</a><span class="sep">·</span>
+    <a href="https://github.com/StudioLexair/rustcopy/issues" target="_blank" rel="noopener" data-i18n="foot_issues">Errores y sugerencias</a><span class="sep">·</span>
+    <span data-i18n="foot_made">Hecho en Rust, sin dependencias en el motor</span>
+  </div>
+</footer>
+
+<script id="fallbackVersions" type="application/json">
+{"latest":"v0.2.0","all":[
+ {"tag":"v0.2.0","date":"2026-12-10","notes_es":"La ventana, en 7 idiomas, con progreso, pausa y cancelación reales. Detección de rustyfiles y comprobación de actualizaciones.","notes_en":"The window, in 7 languages, with real progress, pause and cancel. rustyfiles detection and update check.","assets":[{"name":"RustCopy.exe","os":"windows","arch":"x64","kind":"gui","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/RustCopy.exe"},{"name":"rustcopy.exe","os":"windows","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/rustcopy.exe"},{"name":"rustcopy-linux-x64","os":"linux","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/rustcopy-linux-x64"}]},
+ {"tag":"v0.1.0","date":"2026-12-10","notes_es":"Primera versión: motor de copia con cola, verificación, diario reanudable y contrato para rustyfiles.","notes_en":"First release: copy engine with queue, verification, resumable journal and the rustyfiles contract.","assets":[{"name":"rustycopier.exe","os":"windows","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.1.0/rustycopier.exe"},{"name":"rustycopier-linux-x64","os":"linux","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.1.0/rustycopier-linux-x64"}]}
+]}
+</script>
+
+<script>
+/* ------------------------------------------------------------------ i18n */
+const I18N = {
+  es:{nav_what:"Qué hace",nav_versions:"Versiones",nav_updates:"Actualizaciones",nav_rusty:"rustyfiles",
+    kicker:"Gratis, MIT, sin instalar nada",
+    hero_title:"Copiar y mover,<br><em>sin esperas</em>",
+    hero_sub:"Un copiador pensado para el trabajo pesado: cola, conflictos resueltos de antemano, verificación byte a byte y un diario que reanuda la copia si se corta la luz. Con ventana propia y línea de comandos.",
+    dl_main:"Descargar para Windows",dl_all:"Todas las versiones",
+    meta1:"Un solo archivo, sin instalador",meta2:"Windows y Linux",meta3:"7 idiomas",
+    mock_src:"Origen",mock_dst:"Destino",mock_state:"copiando",mock_total:"copiado",mock_speed:"velocidad",mock_left:"queda",mock_copy:"Copiar",mock_move:"Mover",mock_cancel:"Cancelar",
+    feat_eyebrow:"El motor",feat_title:"Lo que otros copiadores dan por hecho, aquí está escrito",
+    feat_sub:"Nada de barras que se quedan clavadas ni copias que empiezan de cero tras un corte. Cada decisión se toma antes de mover un solo byte.",
+    f1_t:"Cola con varios archivos a la vez",f1_d:"Hasta 8 ficheros en paralelo, y cada uno se escribe en un archivo temporal que solo se renombra cuando está completo. Nunca queda medio archivo con pinta de entero.",
+    f2_t:"Verificación de verdad",f2_d:"Rápida (tamaño y fecha) o completa: relee el destino y lo compara byte a byte con el original. Si algo no cuadra, lo dice y borra el intento.",
+    f3_t:"Diario reanudable",f3_d:"Cada archivo terminado queda anotado. Si se corta la luz o cierras a lo bruto, rustcopy resume sigue donde se quedó en vez de empezar de nuevo.",
+    f4_t:"Conflictos sin sorpresas",f4_d:"Preguntar, reemplazar, omitir, conservar ambos, solo si es más nuevo o solo si el destino está incompleto. Se decide en el plan, no a mitad de la copia.",
+    f5_t:"Límite y control",f5_d:"Freno de velocidad global, pausa que detiene de verdad y cancelar que limpia lo empezado. Para que copiar no se coma la tarde ni tu conexión.",
+    f6_t:"Hecho para otro programa",f6_d:"La línea de comandos habla JSON y acepta la selección por stdin: 20.000 archivos no chocan con el límite de Windows. Así se engancha a rustyfiles.",
+    ver_eyebrow:"Descargas",ver_title:"Versiones",
+    ver_sub:"Cada versión, con sus archivos por plataforma. La lista se actualiza sola en cada publicación, y el programa comprueba si hay una nueva cuando se lo pides.",
+    loading:"Cargando versiones…",latest:"Última",download:"Descargar",for_windows:"Windows",for_linux:"Linux",
+    gui:"ventana",cli:"línea de comandos",
+    ver_note:"Publicado automáticamente por GitHub Actions al etiquetar una versión.",ver_releases:"Ver todas en GitHub",
+    up_eyebrow:"Actualizaciones",up_title:"Avisa, pero solo si preguntas",
+    up_desc:"En la ventana hay un botón Buscar actualizaciones. Cuando lo pulsas, el programa lee un único archivo de esta web y compara números de versión. No hay telemetría, ni comprobaciones en segundo plano, ni identificadores.",
+    up_note:"Misma fuente que usa esta página para pintar los botones de descarga.",
+    rx_eyebrow:"Integración",rx_title:"Si usas rustyfiles, ya está pensado",
+    rx_desc:"rustyfiles es un gestor de archivos en Rust con su propio motor de copia. RustCopy puede ser su motor externo: la ventana detecta si está instalado y te da la ruta lista para pegar.",
+    rx_link:"El parche de tres puntos, explicado",
+    foot_issues:"Errores y sugerencias",foot_made:"Hecho en Rust, sin dependencias en el motor",
+    size:"tamaño"},
+  en:{nav_what:"What it does",nav_versions:"Versions",nav_updates:"Updates",nav_rusty:"rustyfiles",
+    kicker:"Free, MIT, nothing to install",
+    hero_title:"Copy and move,<br><em>without waiting</em>",
+    hero_sub:"A copier built for heavy work: a queue, conflicts settled up front, byte-for-byte verification, and a journal that resumes the copy if the power goes out. Its own window and a command line.",
+    dl_main:"Download for Windows",dl_all:"All versions",
+    meta1:"One file, no installer",meta2:"Windows and Linux",meta3:"7 languages",
+    mock_src:"Sources",mock_dst:"Destination",mock_state:"copying",mock_total:"copied",mock_speed:"speed",mock_left:"left",mock_copy:"Copy",mock_move:"Move",mock_cancel:"Cancel",
+    feat_eyebrow:"The engine",feat_title:"What other copiers take for granted is written down here",
+    feat_sub:"No bar that freezes and no copy that starts over after a crash. Every decision is taken before a single byte moves.",
+    f1_t:"A queue with several files at once",f1_d:"Up to 8 files side by side, each written to a temporary file that is renamed only when it is complete. Half a file never looks like a whole one.",
+    f2_t:"Verification that means something",f2_d:"Quick (size and date) or full: the destination is read back and compared byte by byte. If anything disagrees, it says so and throws the attempt away.",
+    f3_t:"A journal you can resume",f3_d:"Every finished file is written down. If the power goes or the process dies, rustcopy resume carries on instead of starting again.",
+    f4_t:"Conflicts without surprises",f4_d:"Ask, replace, skip, keep both, only if newer, or only if the destination is incomplete. Decided in the plan, not halfway through the copy.",
+    f5_t:"Limits and control",f5_d:"A global speed cap, a pause that really stops, and a cancel that cleans up. Copying should not eat your afternoon or your connection.",
+    f6_t:"Made for another program",f6_d:"The command line speaks JSON and takes the selection on stdin: 20,000 files never hit the Windows command-line limit. That is how it plugs into rustyfiles.",
+    ver_eyebrow:"Downloads",ver_title:"Versions",
+    ver_sub:"Every version with its files per platform. The list updates itself on each release, and the program checks for a newer one when you ask it to.",
+    loading:"Loading versions…",latest:"Latest",download:"Download",for_windows:"Windows",for_linux:"Linux",
+    gui:"window",cli:"command line",
+    ver_note:"Published by GitHub Actions when a version is tagged.",ver_releases:"See all on GitHub",
+    up_eyebrow:"Updates",up_title:"It tells you, but only when you ask",
+    up_desc:"The window has a Check for updates button. When you press it, the program reads one file from this site and compares version numbers. No telemetry, no background polling, no identifiers.",
+    up_note:"The same source this page uses to draw the download buttons.",
+    rx_eyebrow:"Integration",rx_title:"If you use rustyfiles, this is already thought through",
+    rx_desc:"rustyfiles is a Rust file manager with its own copy engine. RustCopy can be the engine it hands transfers to: the window detects it and gives you the path to paste.",
+    rx_link:"The three-point patch, explained",
+    foot_issues:"Bugs and requests",foot_made:"Written in Rust, with no dependencies in the engine",
+    size:"size"},
+  de:{nav_what:"Funktionen",nav_versions:"Versionen",nav_updates:"Updates",nav_rusty:"rustyfiles",
+    kicker:"Kostenlos, MIT, ohne Installation",
+    hero_title:"Kopieren und verschieben,<br><em>ohne Warten</em>",
+    hero_sub:"Ein Kopierer für schwere Arbeit: Warteschlange, vorab geklärte Konflikte, Byte-für-Byte-Prüfung und ein Journal, das nach einem Stromausfall weiterläuft. Mit eigenem Fenster und Kommandozeile.",
+    dl_main:"Für Windows herunterladen",dl_all:"Alle Versionen",
+    meta1:"Eine Datei, kein Installer",meta2:"Windows und Linux",meta3:"7 Sprachen",
+    ver_eyebrow:"Downloads",ver_title:"Versionen",latest:"Neueste",download:"Herunterladen",for_windows:"Windows",for_linux:"Linux",gui:"Fenster",cli:"Kommandozeile",loading:"Versionen werden geladen…"},
+  fr:{nav_what:"Fonctions",nav_versions:"Versions",nav_updates:"Mises à jour",nav_rusty:"rustyfiles",
+    kicker:"Gratuit, MIT, rien à installer",
+    hero_title:"Copier et déplacer,<br><em>sans attendre</em>",
+    hero_sub:"Un copieur pour le travail lourd : file d'attente, conflits réglés d'avance, vérification octet par octet et un journal qui reprend la copie après une coupure. Fenêtre et ligne de commande.",
+    dl_main:"Télécharger pour Windows",dl_all:"Toutes les versions",
+    meta1:"Un seul fichier, sans installateur",meta2:"Windows et Linux",meta3:"7 langues",
+    ver_eyebrow:"Téléchargements",ver_title:"Versions",latest:"Dernière",download:"Télécharger",for_windows:"Windows",for_linux:"Linux",gui:"fenêtre",cli:"ligne de commande",loading:"Chargement des versions…"},
+  pt:{nav_what:"O que faz",nav_versions:"Versões",nav_updates:"Atualizações",nav_rusty:"rustyfiles",
+    kicker:"Grátis, MIT, nada para instalar",
+    hero_title:"Copiar e mover,<br><em>sem esperar</em>",
+    hero_sub:"Um copiador para trabalho pesado: fila, conflitos resolvidos antes, verificação byte a byte e um diário que retoma a cópia após uma queda de energia. Com janela própria e linha de comandos.",
+    dl_main:"Descarregar para Windows",dl_all:"Todas as versões",
+    meta1:"Um só ficheiro, sem instalador",meta2:"Windows e Linux",meta3:"7 idiomas",
+    ver_eyebrow:"Descargas",ver_title:"Versões",latest:"Mais recente",download:"Descarregar",for_windows:"Windows",for_linux:"Linux",gui:"janela",cli:"linha de comandos",loading:"A carregar versões…"},
+  it:{nav_what:"Cosa fa",nav_versions:"Versioni",nav_updates:"Aggiornamenti",nav_rusty:"rustyfiles",
+    kicker:"Gratis, MIT, niente da installare",
+    hero_title:"Copiare e spostare,<br><em>senza attese</em>",
+    hero_sub:"Un copiatore per il lavoro pesante: coda, conflitti risolti prima, verifica byte per byte e un diario che riprende la copia dopo un'interruzione. Con finestra propria e riga di comando.",
+    dl_main:"Scarica per Windows",dl_all:"Tutte le versioni",
+    meta1:"Un solo file, senza installer",meta2:"Windows e Linux",meta3:"7 lingue",
+    ver_eyebrow:"Download",ver_title:"Versioni",latest:"Ultima",download:"Scarica",for_windows:"Windows",for_linux:"Linux",gui:"finestra",cli:"riga di comando",loading:"Caricamento versioni…"},
+  tr:{nav_what:"Ne yapar",nav_versions:"Sürümler",nav_updates:"Güncellemeler",nav_rusty:"rustyfiles",
+    kicker:"Ücretsiz, MIT, kurulum yok",
+    hero_title:"Kopyala ve taşı,<br><em>beklemeden</em>",
+    hero_sub:"Ağır iş için bir kopyalayıcı: kuyruk, önceden çözülen çakışmalar, bayt bayt doğrulama ve elektrik kesilirse kopyayı sürdüren günlük. Kendi penceresi ve komut satırı ile.",
+    dl_main:"Windows için indir",dl_all:"Tüm sürümler",
+    meta1:"Tek dosya, kurulum yok",meta2:"Windows ve Linux",meta3:"7 dil",
+    ver_eyebrow:"İndirmeler",ver_title:"Sürümler",latest:"En son",download:"İndir",for_windows:"Windows",for_linux:"Linux",gui:"pencere",cli:"komut satırı",loading:"Sürümler yükleniyor…"}
+};
+
+let lang = (navigator.language || "en").slice(0,2).toLowerCase();
+if(!I18N[lang]) lang = "en";
+
+function t(key){
+  const d = I18N[lang] || I18N.en;
+  return d[key] ?? I18N.en[key] ?? key;
+}
+function apply(){
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach(el => {
+    el.innerHTML = t(el.dataset.i18nHtml);
+  });
+  renderVersions();
+}
+
+/* ------------------------------------------------------------------ versions */
+let DATA = null;
+
+async function loadVersions(){
+  const fallback = JSON.parse(document.getElementById("fallbackVersions").textContent);
+  try{
+    const r = await fetch("versions.json", {cache:"no-store"});
+    if(!r.ok) throw new Error(r.status);
+    DATA = await r.json();
+  }catch(e){
+    DATA = fallback; // sin red (o abierto desde un archivo): la lista va igualmente
+  }
+  if(!DATA || !DATA.all) DATA = fallback;
+  document.getElementById("verChip").textContent = DATA.latest || "v0.2.0";
+  renderVersions();
+  pickMainDownload();
+}
+
+function osNow(){
+  const ua = navigator.userAgent || "";
+  if(/Windows/i.test(ua)) return "windows";
+  if(/Linux|X11|Ubuntu|Fedora/i.test(ua)) return "linux";
+  if(/Mac/i.test(ua)) return "mac";
+  return "windows";
+}
+
+function human(n){
+  if(!n) return "";
+  const u = ["B","KB","MB","GB"]; let i = 0, v = n;
+  while(v >= 1024 && i < u.length-1){ v /= 1024; i++; }
+  return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+const icoWin = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5l7.5-1v7H3zM12 4.3L21 3v8.5h-9zM3 12.5h7.5v7L3 18.5zM12 12.5h9V21l-9-1.2z"/></svg>`;
+const icoLinux = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 9l3 3-3 3"/><path d="M12 15h6"/></svg>`;
+const icoDown = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>`;
+
+function renderVersions(){
+  const box = document.getElementById("vlist");
+  if(!DATA || !box) return;
+  const latest = DATA.latest;
+  box.innerHTML = DATA.all.map((v, i) => {
+    const notes = lang === "es" ? (v.notes_es || v.notes_en || "") : (v.notes_en || v.notes_es || "");
+    const assets = (v.assets || []).map(a => {
+      const isWin = a.os === "windows";
+      const kind = a.kind === "gui" ? ` · ${t("gui")}` : ` · ${t("cli")}`;
+      const label = isWin ? t("for_windows") : a.os === "linux" ? t("for_linux") : a.os;
+      const main = isWin && a.kind === "gui" ? " main" : "";
+      return `<a class="asset${main}" href="${a.url}" target="_blank" rel="noopener">
+        ${isWin ? icoWin : icoLinux}
+        <b>${label}${kind}</b>
+        <span>${a.name}${a.size ? " · " + human(a.size) : ""}</span>
+        ${icoDown}
+      </a>`;
+    }).join("");
+    return `<article class="v${i === 0 ? " top" : ""}">
+      <div class="v-head">
+        <span class="v-tag mono">${v.tag}</span>
+        ${v.tag === latest ? `<span class="pill">${t("latest")}</span>` : ""}
+        <span class="v-date">${v.date || ""}</span>
+      </div>
+      <p class="v-notes">${notes}</p>
+      <div class="assets">${assets}</div>
+    </article>`;
+  }).join("");
+}
+
+function pickMainDownload(){
+  const btn = document.getElementById("dlMain");
+  const label = btn.querySelector("span");
+  const size = document.getElementById("dlMainSize");
+  if(!DATA || !DATA.all || !DATA.all.length) return;
+  const latest = DATA.all[0];
+  const os = osNow();
+  const asset = (latest.assets || []).find(a => a.os === os && a.kind === "gui")
+             || (latest.assets || []).find(a => a.os === os)
+             || (latest.assets || [])[0];
+  if(!asset) return;
+  btn.href = asset.url;
+  btn.target = "_blank";
+  btn.rel = "noopener";
+  label.textContent = os === "linux" ? t("for_linux") : t("dl_main");
+  if(asset.size) size.textContent = human(asset.size);
+}
+
+/* ------------------------------------------------------------------ boot */
+const sel = document.getElementById("lang");
+sel.value = lang;
+sel.addEventListener("change", () => { lang = sel.value; apply(); });
+apply();
+loadVersions();
+</script>
+</body>
+</html>

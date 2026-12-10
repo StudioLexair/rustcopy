@@ -138,15 +138,15 @@ pub fn unique_path(dst: &Path) -> PathBuf {
 /// The folder next is written to when none is given: `%LOCALAPPDATA%`, `$XDG_DATA_HOME`, `~/.local/share`.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(p).join("rustycopier");
+        return PathBuf::from(p).join("rustcopy");
     }
     if let Some(p) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(p).join("rustycopier");
+        return PathBuf::from(p).join("rustcopy");
     }
     if let Some(p) = std::env::var_os("HOME") {
-        return PathBuf::from(p).join(".local/share/rustycopier");
+        return PathBuf::from(p).join(".local/share/rustcopy");
     }
-    std::env::temp_dir().join("rustycopier")
+    std::env::temp_dir().join("rustcopy")
 }
 
 /// A name that is still free for a scratch file next to `dst` (never collides with a real file).
@@ -156,7 +156,7 @@ pub fn part_path(dst: &Path) -> PathBuf {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    parent.join(format!(".{name}.rustycopier-part"))
+    parent.join(format!(".{name}.rustcopy-part"))
 }
 
 #[cfg(test)]

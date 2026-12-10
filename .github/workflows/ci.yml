@@ -25,64 +25,115 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: formato
-        # Quitad el continue-on-error en cuanto paséis `cargo fmt` una vez y lo confirméis.
+        # Quitad el continue-on-error la primera vez que paséis `cargo fmt` y lo confirméis.
         continue-on-error: true
         run: cargo fmt --all -- --check
-      - name: clippy
+      - name: clippy (motor y línea de comandos)
         run: cargo clippy --all-targets -- -D warnings
+      - name: clippy (ventana)
+        run: cargo clippy --bin RustCopy --features gui -- -D warnings
       - name: pruebas
         run: cargo test --all
 
-  windows-binario:
-    name: .exe de Windows
+  windows:
+    name: Windows (.exe)
     needs: test
     runs-on: windows-latest
+    env:
+      # Sin runtime de Visual C++ instalado: el .exe lleva lo que necesita dentro.
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      - name: compilar la ventana
+        run: cargo build --release --bin RustCopy --features gui
+      - name: compilar la linea de comandos
+        run: cargo build --release --bin rustcopy
+      - name: empaquetar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/RustCopy.exe dist/RustCopy.exe
+          Copy-Item target/release/rustcopy.exe dist/rustcopy.exe
+          Get-ChildItem dist | Select-Object Name,Length
       - uses: actions/upload-artifact@v4
         with:
-          name: rustycopier-windows-x64
-          path: target/release/rustycopier.exe
+          name: windows
+          path: dist/*
           if-no-files-found: error
 
-  linux-binario:
-    name: binario de Linux
+  linux:
+    name: Linux (binario)
     needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      - run: cargo build --release --bin rustcopy
+      - run: mkdir -p dist && cp target/release/rustcopy dist/rustcopy-linux-x64
       - uses: actions/upload-artifact@v4
         with:
-          name: rustycopier-linux-x64
-          path: target/release/rustycopier
+          name: linux
+          path: dist/*
           if-no-files-found: error
 
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows-binario, linux-binario]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
-      - name: Empaquetar
+      - name: reunir
         run: |
           mkdir -p out
-          cp dist/rustycopier-windows-x64/rustycopier.exe out/
-          cp dist/rustycopier-linux-x64/rustycopier out/rustycopier-linux-x64
-          cd out && chmod +x rustycopier-linux-x64 && (ls -l)
+          cp dist/windows/RustCopy.exe out/
+          cp dist/windows/rustcopy.exe out/
+          cp dist/linux/rustcopy-linux-x64 out/
+          chmod +x out/rustcopy-linux-x64
+          ls -l out
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            out/rustycopier.exe
-            out/rustycopier-linux-x64
+          files: out/*
           generate_release_notes: true
+
+  site:
+    name: Web (Cloudflare Pages)
+    # Espera a la Release cuando hay etiqueta, y corre igual en cada push a main (siempre,
+    # porque en main la Release no existe y sin `always()` el job se saltaria).
+    needs: [release]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: versiones desde las releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/gen_versions.py
+      - name: guardar el manifiesto
+        # La web y el programa leen el mismo archivo: se queda en el repositorio.
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/versions.json
+          git diff --staged --quiet || git commit -m "site: versions.json al dia"
+          git push || true
+      - name: publicar
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@3 pages deploy site --project-name=rustcopy --branch=main

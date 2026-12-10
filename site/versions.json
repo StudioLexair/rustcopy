@@ -1,0 +1,28 @@
+{
+  "generated": "2026-12-10",
+  "latest": "v0.2.0",
+  "site": "https://rustcopy.pages.dev/",
+  "all": [
+    {
+      "tag": "v0.2.0",
+      "date": "2026-12-10",
+      "notes_es": "La ventana, en 7 idiomas, con progreso, pausa y cancelación reales. Detección de rustyfiles y comprobación de actualizaciones.",
+      "notes_en": "The window, in 7 languages, with real progress, pause and cancel. rustyfiles detection and update check.",
+      "assets": [
+        { "name": "RustCopy.exe", "os": "windows", "arch": "x64", "kind": "gui", "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/RustCopy.exe", "size": 0 },
+        { "name": "rustcopy.exe", "os": "windows", "arch": "x64", "kind": "cli", "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/rustcopy.exe", "size": 0 },
+        { "name": "rustcopy-linux-x64", "os": "linux", "arch": "x64", "kind": "cli", "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/rustcopy-linux-x64", "size": 0 }
+      ]
+    },
+    {
+      "tag": "v0.1.0",
+      "date": "2026-12-10",
+      "notes_es": "Primera version: motor de copia con cola, verificacion, diario reanudable y contrato para rustyfiles.",
+      "notes_en": "First release: copy engine with queue, verification, resumable journal and the rustyfiles contract.",
+      "assets": [
+        { "name": "rustycopier.exe", "os": "windows", "arch": "x64", "kind": "cli", "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.1.0/rustycopier.exe", "size": 356352 },
+        { "name": "rustycopier-linux-x64", "os": "linux", "arch": "x64", "kind": "cli", "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.1.0/rustycopier-linux-x64", "size": 518824 }
+      ]
+    }
+  ]
+}

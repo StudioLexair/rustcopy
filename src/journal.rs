@@ -1,6 +1,6 @@
 //! The journal: one line per finished file, written and flushed as it happens.
 //!
-//! If the machine loses power in the middle of a 300 GB copy, `rustycopier resume` reads this file
+//! If the machine loses power in the middle of a 300 GB copy, `rustcopy resume` reads this file
 //! and carries on where it stopped instead of starting again.
 
 use std::fs::{self, File, OpenOptions};
@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::plan::{self, Pair};
 
-pub const MAGIC: &str = "rustycopier-journal 1";
+pub const MAGIC: &str = "rustcopy-journal 1";
 
 pub struct Journal {
     path: PathBuf,
@@ -83,7 +83,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     if first != MAGIC {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("{} no parece un diario de rustycopier", path.display()),
+            format!("{} no parece un diario de RustCopy", path.display()),
         ));
     }
     let mut mode = String::from("cp");

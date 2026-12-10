@@ -1,98 +1,80 @@
-# rustycopier
+# RustCopy
 
-Un copiador y movedor de archivos para Windows (y Linux, para probar) pensado para que lo use un
-gestor de archivos: cola, conflictos resueltos de antemano, verificación opcional, límite de
-velocidad y **diario reanudable** si se corta la luz a mitad de una copia.
+Copiar y mover archivos sin esperas: **una ventana** y **una línea de comandos** para Windows y
+Linux, con cola, conflictos resueltos de antemano, verificación byte a byte y un **diario que
+reanuda la copia** si se corta la luz.
 
-Nació de un caso concreto: **SuperCopier 4 ya no se desarrolla** (lo sustituyó UltraCopier) y solo
-engancha las copias que arranca el Explorador, así que gestores modernos como
-[rustyfiles](https://github.com/gelenmedya/rustyfiles) no lo ven. Este copiador habla con rustyfiles
-por línea de comandos, sin ganchos ni extensiones del Explorador.
+- **Web con las descargas:** https://rustcopy.pages.dev
+- **Descargar (Windows, sin instalador):** https://github.com/StudioLexair/rustcopy/releases/latest
+- **Motor sin dependencias**, MIT, sin telemetría.
 
-- **Sin dependencias**: un `.exe` de un solo fichero, nada que descargar al compilar, nada que auditar.
-- **Sin límite de selección**: las rutas entran por `stdin` separadas por NUL, no por la línea de comandos.
-- **Nunca deja un fichero a medias**: cada archivo se escribe como `.<nombre>.rustycopier-part` y solo
-  se renombra cuando está completo (y verificado, si se pidió).
-- **Reanudable**: un `done` por archivo en el diario; `rustycopier resume <diario>` sigue donde se cortó.
+## Dos programas en uno
 
-## Estado
+| Archivo | Qué es | Para qué |
+|---|---|---|
+| `RustCopy.exe` | la ventana (7 idiomas, detecta el idioma del sistema) | doble clic y a copiar |
+| `rustcopy.exe` | la línea de comandos | scripts, y ser el motor de copia de rustyfiles |
 
-v0.1.0. Esto es lo que ya hace:
+El `.exe` de Windows se compila con el runtime de C dentro (`+crt-static`), así que **no hace falta
+tener Rust ni Visual C++ instalado** para usarlo: se copia y se abre.
 
-| | |
-|---|---|
-| `cp` / `mv` | copiar y mover, uno o varios orígenes, ficheros o carpetas enteras |
-| Conflictos | `ask`, `overwrite`, `skip`, `keep-both`, `newer` (solo si el original es más nuevo), `smaller` (solo si el destino está truncado) |
-| Verificación | `none`, `quick` (tamaño y fecha), `full` (relee el destino y lo compara byte a byte con el origen) |
-| Progreso | `plain` (una línea que se reescribe), `json` (eventos para que los lea un programa), `none` |
-| Hilos | hasta 8 archivos a la vez (`--threads`) |
-| Velocidad | `--limit 20M` global, con cubo de fichas compartido entre hilos |
-| Reanudar | `resume <diario>`, y comprueba que lo ya copiado sigue existiendo antes de darlo por bueno |
-| Seguro | `--dry-run` enseña el plan y no crea ni una carpeta; nunca copia una carpeta dentro de sí misma |
+## La ventana
 
-Todavía no: interfaz gráfica, bandeja del sistema, pausa interactiva (se usa el diario), lista de
-CRC32 exportable, y rutas de más de 260 caracteres en Windows (haría falta el prefijo `\\?\`).
+Una sola pantalla, sin menús escondidos:
 
-## Uso
+- **Origen**: lista de archivos y carpetas, con tamaño total. Se añaden con el selector, o
+  **arrastrando** sobre la ventana.
+- **Destino**: ruta editable, con selector de carpetas propio.
+- **Opciones**: qué hacer si ya existe (preguntar, reemplazar, omitir, conservar ambos, solo si es
+  más nuevo, solo si está incompleto), verificación (no / tamaño y fecha / byte a byte), archivos a
+  la vez (1–8), límite de velocidad y diario reanudable.
+- **En marcha**: porcentaje, barra, copiado/total, velocidad, tiempo restante, qué archivo va cada
+  hilo, y una lista de resultados con su estado. **Pausar** de verdad, **cancelar** que limpia, y
+  **abrir destino** al terminar.
+- **Detecta rustyfiles** si está instalado y te da la ruta lista para pegar (un clic la copia).
+- **Buscar actualizaciones** a mano: lee un JSON de la web y compara versiones. Nada más toca la red.
+- Todos los iconos están **dibujados en código** (líneas y formas): no hay ni un emoji ni un archivo
+  de imagen.
 
-```
-rustycopier cp --dest <CARPETA> [ORIGEN...]
-rustycopier mv --dest <CARPETA> [ORIGEN...]
-rustycopier resume <DIARIO>
-```
+## La línea de comandos
 
 ```
-rustycopier cp --dest "D:\backup" "C:\fotos" --on-conflict newer --verify full
-rustycopier mv --dest "E:\ordenado" "C:\descargas\a.zip" "C:\descargas\b.zip" --on-conflict skip --limit 40M
-rustycopier cp --dest "D:\out" --from-list - --progress json   (lista NUL por stdin)
+rustcopy cp --dest <CARPETA> [ORIGEN...]
+rustcopy mv --dest <CARPETA> [ORIGEN...]
+rustcopy resume <DIARIO>
 ```
 
-Opciones completas: `rustycopier --help`.
-
-### El contrato con rustyfiles
-
-```bat
-:: rustyfiles lanza esto con la selección en stdin, separada por NUL
-rustycopier.exe cp --dest "D:\destino" --from-list - --on-conflict keep-both --verify quick --progress json
+```
+rustcopy cp --dest "D:\backup" "C:\fotos" --on-conflict newer --verify full
+rustcopy cp --dest "D:\out" --from-list - --progress json     # lista NUL por stdin
 ```
 
-Con `--progress json`, **stdout solo lleva eventos JSON** (uno por línea) y todo el texto humano va a
-stderr, para que el gestor pueda pintar su propia barra:
+Con `--progress json` stdout lleva solo eventos (`plan`, `file`, `progress`, `end`) y el texto humano
+va a stderr, para que otro programa pinte su propia barra. `--results <fichero>` devuelve una línea
+por archivo (`ok<TAB>origen<TAB>destino`) para reconstruir el deshacer.
 
-```json
-{"event":"plan","files":3,"bytes":3000005,"dirs":3,"skipped":0,"missing":0,"verify":"full"}
-{"event":"file","status":"ok","src":"C:\\a.txt","dst":"D:\\out\\a.txt"}
-{"event":"progress","done":1048576,"total":3000005,"speed":52428800,"eta":0.037}
-{"event":"end","copied":3,"failed":0,"skipped":0,"bytes":3000005,"seconds":1.204,"journal":"...job-1.journal"}
-```
+Códigos de salida: `0` bien · `1` hubo fallos · `2` uso incorrecto · `3` conflicto sin resolver ·
+`4` cancelado.
 
-Códigos de salida: `0` todo bien · `1` hubo fallos (o algún origen no existía) · `2` uso incorrecto
-· `3` conflicto sin resolver / cancelado.
+## Integración con rustyfiles
 
-## Compilar y probar
+Instrucciones y parche de tres puntos: [docs/INTEGRACION-rustyfiles.md](docs/INTEGRACION-rustyfiles.md).
+Para eso se usa `rustcopy.exe` (la consola), no la ventana.
+
+## Compilar
 
 ```bash
-cargo test              # 30 pruebas: 17 unitarias + 13 de extremo a extremo
-cargo build --release   # target/release/rustycopier(.exe)
+cargo test                                  # 39 pruebas
+cargo build --release --bin rustcopy        # consola, sin dependencias
+cargo build --release --bin RustCopy --features gui   # ventana (eframe/egui)
 ```
 
-Requisitos: Rust estable (1.75 o más nuevo). En Windows, además, las Visual Studio Build Tools con la
-carga "Desarrollo para escritorio con C++".
+Requisitos: Rust estable. En Windows, además, Visual Studio Build Tools con la carga de C++.
 
-Con GitHub Actions: `.github/workflows/ci.yml` prueba en Ubuntu y Windows en cada push, y al empujar
-una etiqueta `v*` compila los binarios de las dos plataformas y los cuelga de la Release.
-
-```bash
-git init && git add -A && git commit -m "rustycopier 0.1.0"
-git remote add origin https://github.com/StudioLexair/rustycopier.git
-git push -u origin main
-git tag v0.1.0 && git push origin v0.1.0   # esto publica los .exe
-```
-
-## Integrarlo en rustyfiles
-
-Instrucciones y el parche de tres puntos en [docs/INTEGRACION-rustyfiles.md](docs/INTEGRACION-rustyfiles.md).
+En GitHub Actions: pruebas en Ubuntu y Windows, `.exe` de Windows con `+crt-static`, Release al
+etiquetar `v*`, y **la web se despliega sola** en Cloudflare Pages con `site/versions.json`
+regenerado desde las releases (`scripts/gen_versions.py`).
 
 ## Licencia
 
-MIT. Ver [LICENSE](LICENSE).
+MIT.

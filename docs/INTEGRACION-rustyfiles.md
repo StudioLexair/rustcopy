@@ -1,4 +1,9 @@
-# Integrar rustycopier en rustyfiles
+# Integrar RustCopy en rustyfiles
+
+> **Ojo con los dos ejecutables.** El proyecto publica dos: **`RustCopy.exe`** es la ventana (no
+> escribe nada en stdout, así que no sirve para esto) y **`rustcopy.exe`** es la línea de comandos,
+> que es la que rustyfiles tiene que lanzar. En este documento, todos los comandos usan
+> `rustcopy.exe`.
 
 Esta es la parte que de verdad os interesa: hacer que las copias que arranca rustyfiles pasen por
 vuestro copiador, sin ganchos del Explorador y sin depender de SuperCopier 4.
@@ -32,7 +37,7 @@ let r = if fast && !is_shell_name(&dest) && !sources.iter().any(|s| is_shell_nam
 };
 ```
 
-El plan es meter **una tercera rama delante** que llame a `rustycopier.exe`. Y no se pierde nada
+El plan es meter **una tercera rama delante** que llame a `rustcopy.exe`. Y no se pierde nada
 importante, porque el copiador está diseñado para devolverle a rustyfiles lo que necesita: bytes para
 la barra (`--progress json`), cancelación (`child.kill()`), y la lista de lo copiado para **Deshacer**
 (`--results`, en texto escapado, sin JSON dentro de rutas).
@@ -43,7 +48,7 @@ Para probar la idea **hoy**, antes de pelearse con ajustes y traducciones. Añad
 `crates/rf-app/src/status_center.rs`:
 
 ```rust
-/// Vía rápida para probar la idea: `set RUSTYFILES_COPIER=C:\tools\rustycopier.exe`
+/// Vía rápida para probar la idea: `set RUSTYFILES_COPIER=C:\tools\rustcopy.exe`
 /// Vacía o sin definir, rustyfiles copia como siempre.
 fn external_copier() -> Option<std::path::PathBuf> {
     std::env::var_os("RUSTYFILES_COPIER").map(std::path::PathBuf::from)
@@ -174,7 +179,7 @@ Compilación y prueba, sin tocar vuestros ajustes reales:
 
 ```powershell
 $env:RUSTYFILES_CONFIG_DIR = "$env:TEMP\rf-test"; $env:RUSTYFILES_MULTI_INSTANCE = "1"
-$env:RUSTYFILES_COPIER = "C:\tools\rustycopier.exe"
+$env:RUSTYFILES_COPIER = "C:\tools\rustcopy.exe"
 cargo run --release -p rf-app --bin rustyfiles -- C:\una\carpeta
 ```
 
@@ -207,7 +212,7 @@ card(
     p,
     L::Zap,
     t!("Dış kopyalama programı"),
-    Some(t!("Kopyalama ve taşıma bu programın motoruna devredilir (örneğin rustycopier). Boşsa rustyfiles kendi motorunu kullanır.")),
+    Some(t!("Kopyalama ve taşıma bu programın motoruna devredilir (örneğin RustCopy). Boşsa rustyfiles kendi motorunu kullanır.")),
     /* TODO: el control. Un campo de texto con la ruta y un botón que abra el selector
        de programas que ya usa el proyecto (crates/rf-app/src/picker.rs) y escriba
        `s.copier_program`. En esta pantalla el buscador usa
@@ -237,7 +242,7 @@ caminos:
 - **Completo**: lanzar el copiador con `--on-conflict ask` no sirve, porque su consola no es la de
   rustyfiles. Lo correcto sería añadir al copiador un modo `--ask-on-pipe`: pregunta por un *named
   pipe* con el mismo formato que el diálogo de rustyfiles. Es la siguiente pieza que merece la pena
-  escribir en rustycopier, y ya está en su hoja de ruta.
+  escribir en RustCopy, y ya está en su hoja de ruta.
 
 ## 4. Qué se conserva y qué se pierde
 
@@ -273,7 +278,7 @@ Propuesta de orden, que además os da tres PRs pequeños en vez de uno grande:
    En el PR, decid que el programa externo es vuestro copiador MIT con su enlace, y que el contrato
    está documentado (sección 7 de este documento).
 2. La fila en Ajustes, cuando el mantenedor diga que la idea le vale.
-3. `--on-conflict ask` por *named pipe*, ya en rustycopier.
+3. `--on-conflict ask` por *named pipe*, ya en RustCopy.
 
 Antes de escribir el PR, abrid un comentario en #615 diciendo que estáis en ello (la regla del repo es
 avisar para que dos personas no construyan lo mismo). El mantenedor responde en horas o días: cerró
@@ -286,18 +291,18 @@ Alternativas sin parche, por si el socio quiere resultados esta semana:
 - **Arrastrar** los archivos desde rustyfiles a una ventana del copiador (cuando tenga interfaz).
 - Copiar con el menú contextual de Explorer y pegar en una ventana del Explorador: así la copia la
   arranca Explorer, que es lo que SuperCopier 4 sí ve.
-- Usar rustyfiles para navegar y `rustycopier cp --dest … --from-list …` desde un `.bat` con la lista
+- Usar rustyfiles para navegar y `RustCopy cp --dest … --from-list …` desde un `.bat` con la lista
   que generéis vosotros.
 
 ## 7. Anexo: el contrato completo del copiador
 
 ```
-rustycopier cp|mv --dest <CARPETA> [--from-list -] [--list-sep nul|nl]
+RustCopy cp|mv --dest <CARPETA> [--from-list -] [--list-sep nul|nl]
           [--on-conflict ask|overwrite|skip|keep-both|newer|smaller]
           [--verify none|quick|full] [--threads N] [--limit 20M]
           [--progress plain|json|none] [--results FICHERO]
           [--journal-dir CARPETA | --no-journal] [--dry-run] [-q] [-v]
-rustycopier resume <DIARIO>
+RustCopy resume <DIARIO>
 ```
 
 - **Lista de entrada**: rutas separadas por NUL (`--list-sep nul`, por defecto) o por salto de línea.
@@ -306,4 +311,4 @@ rustycopier resume <DIARIO>
 - **Fichero `--results`**: `ok<TAB>origen<TAB>destino` o `fail<TAB>origen<TAB>motivo`, con los campos
   escapados (`\\`, `\t`, `\n`, `\r`).
 - **Códigos de salida**: `0` bien · `1` hubo fallos · `2` uso incorrecto · `3` conflicto sin resolver.
-- **Diario**: `%LOCALAPPDATA%\rustycopier\jobs\job-<ms>.journal`, o `--journal-dir`.
+- **Diario**: `%LOCALAPPDATA%\RustCopy\jobs\job-<ms>.journal`, o `--journal-dir`.

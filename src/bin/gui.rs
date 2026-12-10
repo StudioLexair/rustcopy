@@ -69,16 +69,18 @@ fn style(ctx: &egui::Context) {
     visuals.extreme_bg_color = Color32::from_rgb(0x0E, 0x12, 0x1A);
     visuals.faint_bg_color = PANEL_HI;
     visuals.override_text_color = Some(TEXT);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
     visuals.widgets.inactive.rounding = Rounding::same(8.0);
     visuals.widgets.hovered.rounding = Rounding::same(8.0);
     visuals.widgets.active.rounding = Rounding::same(8.0);
     visuals.selection.bg_fill = ACCENT_SOFT;
-    visuals.selection.stroke = Stroke::new(1.0, ACCENT);
+    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     ctx.set_visuals(visuals);
-    let mut spacing = egui::style::Spacing::default();
-    spacing.item_spacing = Vec2::new(8.0, 8.0);
-    spacing.button_padding = Vec2::new(12.0, 7.0);
+    let spacing = egui::style::Spacing {
+        item_spacing: Vec2::new(8.0, 8.0),
+        button_padding: Vec2::new(12.0, 7.0),
+        ..Default::default()
+    };
     ctx.style_mut(|s| {
         s.spacing = spacing;
         s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
@@ -427,7 +429,7 @@ impl App {
             egui::Frame::none()
                 .fill(PANEL)
                 .rounding(Rounding::same(12.0))
-                .stroke(Stroke::new(1.0, LINE))
+                .stroke(Stroke::new(1.0_f32, LINE))
                 .inner_margin(Margin::same(10.0))
                 .show(ui, |ui| {
                     ui.set_min_height(height);
@@ -459,7 +461,7 @@ impl App {
                 egui::Frame::none()
                     .fill(Color32::from_rgb(0x0E, 0x12, 0x1A))
                     .rounding(Rounding::same(9.0))
-                    .stroke(Stroke::new(1.0, LINE))
+                    .stroke(Stroke::new(1.0_f32, LINE))
                     .inner_margin(Margin::symmetric(10.0, 8.0))
                     .show(ui, |ui| {
                         ui.add(
@@ -574,10 +576,11 @@ impl App {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !self.busy() && !self.dest.trim().is_empty() {
-                    if ghost_button(ui, "open", self.t(i18n::Key::OpenDest), Icon::FolderOpen, MUTED).clicked() {
-                        open_in_explorer(Path::new(self.dest.trim()));
-                    }
+                if !self.busy()
+                    && !self.dest.trim().is_empty()
+                    && ghost_button(ui, "open", self.t(i18n::Key::OpenDest), Icon::FolderOpen, MUTED).clicked()
+                {
+                    open_in_explorer(Path::new(self.dest.trim()));
                 }
             });
         });
@@ -806,8 +809,8 @@ impl App {
                                         let (r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                                         draw(ui.painter(), r, Icon::File, MUTED, 1.4);
                                     }
-                                    let text = if e.is_dir && e.count.is_some() {
-                                        format!("{label}   ({})", e.count.unwrap())
+                                    let text = if let (true, Some(count)) = (e.is_dir, e.count) {
+                                        format!("{label}   ({count})")
                                     } else if !e.is_dir {
                                         format!("{label}   ({})", util::human(e.size))
                                     } else {
@@ -970,7 +973,7 @@ fn outline_button(ui: &mut egui::Ui, id: &str, label: &str, icon: Icon) -> Respo
         Rounding::same(10.0),
         if hovered { PANEL_HI } else { Color32::TRANSPARENT },
     );
-    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0, if hovered { MUTED } else { LINE }));
+    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, if hovered { MUTED } else { LINE }));
     let color = if hovered { TEXT } else { Color32::from_rgb(0xC2, 0xCA, 0xD8) };
     let icon_rect = Rect::from_center_size(
         Pos2::new(rect.min.x + pad + 7.0, rect.center().y),
@@ -1001,7 +1004,7 @@ fn danger_button(ui: &mut egui::Ui, id: &str, label: &str, icon: Icon) -> Respon
         Rounding::same(10.0),
         if hovered { Color32::from_rgb(0x3A, 0x18, 0x1B) } else { Color32::TRANSPARENT },
     );
-    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0, Color32::from_rgb(0x5C, 0x22, 0x26)));
+    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, Color32::from_rgb(0x5C, 0x22, 0x26)));
     let color = if hovered { ERR } else { Color32::from_rgb(0xD9, 0x7C, 0x80) };
     let icon_rect = Rect::from_center_size(Pos2::new(rect.min.x + pad + 7.0, rect.center().y), Vec2::splat(13.0));
     draw(p, icon_rect, icon, color, 1.5);
@@ -1060,7 +1063,7 @@ fn segment(ui: &mut egui::Ui, label: &str, on: bool) -> Response {
     p.rect_stroke(
         rect,
         Rounding::same(8.0),
-        Stroke::new(1.0, if on { ACCENT } else { LINE }),
+        Stroke::new(1.0_f32, if on { ACCENT } else { LINE }),
     );
     p.text(
         rect.center(),
@@ -1077,7 +1080,7 @@ fn chip(ui: &mut egui::Ui, id: &str, label: &str, color: Color32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
     let p = ui.painter();
     p.rect_filled(rect, Rounding::same(13.0), Color32::from_rgb(0x12, 0x24, 0x1E));
-    p.rect_stroke(rect, Rounding::same(13.0), Stroke::new(1.0, Color32::from_rgb(0x1E, 0x3C, 0x30)));
+    p.rect_stroke(rect, Rounding::same(13.0), Stroke::new(1.0_f32, Color32::from_rgb(0x1E, 0x3C, 0x30)));
     p.circle_filled(Pos2::new(rect.min.x + 13.0, rect.center().y), 3.0, color);
     p.text(
         Pos2::new(rect.min.x + 23.0, rect.center().y),
@@ -1113,7 +1116,7 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::none()
         .fill(PANEL)
         .rounding(Rounding::same(14.0))
-        .stroke(Stroke::new(1.0, LINE))
+        .stroke(Stroke::new(1.0_f32, LINE))
         .inner_margin(Margin::same(14.0))
         .show(ui, add)
         .inner
@@ -1126,7 +1129,7 @@ fn drop_zone(ui: &mut egui::Ui, hint: &str, empty: &str) {
     p.rect_filled(rect, Rounding::same(12.0), Color32::from_rgb(0x0D, 0x11, 0x19));
     // dashes, drawn by hand: no dashed stroke in egui
     let step = 10.0;
-    let stroke = Stroke::new(1.0, Color32::from_rgb(0x2A, 0x34, 0x46));
+    let stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x2A, 0x34, 0x46));
     dash_rect(p, rect.shrink(1.0), step, stroke);
     let icon_rect = Rect::from_center_size(Pos2::new(rect.center().x, rect.center().y - 16.0), Vec2::splat(30.0));
     draw(p, icon_rect, Icon::Plus, Color32::from_rgb(0x3E, 0x4A, 0x5E), 2.0);
@@ -1181,7 +1184,7 @@ fn source_row(ui: &mut egui::Ui, index: usize, path: &Path, lang: Lang) -> Respo
         TEXT,
     );
     let size = std::fs::metadata(path)
-        .map(|m| if m.is_dir() { format!("{}", i18n::Key::AddFolder.text(lang)) } else { util::human(m.len()) })
+        .map(|m| if m.is_dir() { i18n::Key::AddFolder.text(lang).to_string() } else { util::human(m.len()) })
         .unwrap_or_default();
     p.text(
         Pos2::new(rect.max.x - 26.0, rect.center().y),
@@ -1380,7 +1383,9 @@ fn icon() -> egui::IconData {
             // two white bars and an arrow head
             let bar = (fy > 20.0 && fy < 26.0 && fx > 12.0 && fx < 44.0)
                 || (fy > 38.0 && fy < 44.0 && fx > 12.0 && fx < 44.0);
-            let head = fy >= 32.0 && fy <= 50.0 && (fx - 44.0).abs() <= (50.0 - fy).abs() && fx > 40.0 && fx < 52.0;
+            let head = (32.0..=50.0).contains(&fy)
+                && (fx - 44.0).abs() <= (50.0 - fy).abs()
+                && (40.0..52.0).contains(&fx);
             if bar || head {
                 rgba[i] = 255;
                 rgba[i + 1] = 255;

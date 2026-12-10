@@ -102,6 +102,9 @@ impl Reporter {
     /// One file finished, skipped or failed.
     pub fn file(&self, src: &Path, dst: &Path, status: &str, detail: Option<&str>) {
         if let Some(f) = &self.feed {
+            // Cada archivo que termina cuenta, sea cual sea su final: asi "3 / 40" baja
+            // mientras se copia y no solo al acabar.
+            f.finished_files.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let st = match status {
                 "ok" => Status::Ok,
                 "skip" => Status::Skipped,

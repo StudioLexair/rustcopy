@@ -107,6 +107,8 @@ struct App {
     updating: bool,
     update_msg: Option<(bool, String)>,
     update_rx: Option<std::sync::mpsc::Receiver<Result<rustcopy::update::Update, String>>>,
+    /// `--go`: arranca sola en cuanto hay origen y destino.
+    autostart: bool,
 }
 
 struct Picker {
@@ -128,10 +130,9 @@ struct Entry {
 
 impl App {
     fn new(lang: Lang) -> Self {
-        let dest = util::data_dir()
-            .parent()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        // Sin destino puesto a proposito: la ventana ensena la pista y el usuario elige.
+        // (Antes salia la carpeta de datos del programa, que no es sitio para copias.)
+        let dest = String::new();
         let mut app = App {
             lang,
             sources: Vec::new(),
@@ -148,12 +149,47 @@ impl App {
             updating: false,
             update_msg: None,
             update_rx: None,
+            autostart: false,
         };
-        // Files dragged onto the exe in Explorer arrive as arguments.
-        for arg in std::env::args().skip(1) {
-            let p = PathBuf::from(&arg);
-            if p.exists() && !app.sources.contains(&p) {
-                app.sources.push(p);
+        // Files dragged onto the exe in Explorer arrive as arguments. Tambien se puede
+        // decir el destino y que empiece solo:
+        //     RustCopy.exe "C:\fotos" --dest "D:\backup" --limit 20M --go
+        let mut it = std::env::args().skip(1);
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "--dest" | "-d" => {
+                    if let Some(dir) = it.next() {
+                        app.dest = dir;
+                    }
+                }
+                "--threads" | "-t" => {
+                    if let Some(n) = it.next().and_then(|n| n.parse::<usize>().ok()) {
+                        app.threads = n.clamp(1, 8);
+                    }
+                }
+                "--limit" | "-l" => {
+                    if let Some(v) = it.next() {
+                        if let Ok(bps) = util::parse_size(&v) {
+                            app.limit_bps = bps;
+                        }
+                    }
+                }
+                "--verify" => {
+                    if let Some(v) = it.next() {
+                        app.verify = match v.as_str() {
+                            "full" => Verify::Full,
+                            "none" => Verify::None,
+                            _ => Verify::Quick,
+                        };
+                    }
+                }
+                "--go" | "-g" => app.autostart = true,
+                _ => {
+                    let p = PathBuf::from(&arg);
+                    if p.exists() && !app.sources.contains(&p) {
+                        app.sources.push(p);
+                    }
+                }
             }
         }
         app
@@ -268,6 +304,10 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.autostart && !self.sources.is_empty() && !self.dest.trim().is_empty() {
+            self.autostart = false;
+            self.start(Mode::Copy);
+        }
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
@@ -1453,7 +1493,13 @@ fn limit_name(lang: Lang, bps: u64) -> String {
         .into_iter()
         .find(|(b, _)| *b == bps)
         .map(|(_, n)| n)
-        .unwrap_or_else(|| "—".into())
+        .unwrap_or_else(|| {
+            if bps == 0 {
+                "—".into()
+            } else {
+                format!("{}/s", util::human(bps))
+            }
+        })
 }
 
 fn dir_size(p: &Path, depth: usize) -> u64 {

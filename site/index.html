@@ -334,7 +334,7 @@
           <p data-i18n="up_desc">En la ventana hay un botón <span class="mono">Buscar actualizaciones</span>. Cuando lo pulsas, el programa lee un único archivo de esta web y compara números de versión. No hay telemetría, ni comprobaciones en segundo plano, ni identificadores.</p>
           <pre><span class="c">// lo único que se descarga al comprobar</span>
 <span class="k">GET</span> https://rustcopy.pages.dev/versions.json
-{ <span class="k">"latest"</span>: "v0.2.0", "all": [ … ] }</pre>
+{ <span class="k">"latest"</span>: "v0.2.1", "all": [ … ] }</pre>
           <p class="note"><span data-i18n="up_note">Misma fuente que usa esta página para pintar los botones de descarga.</span></p>
         </div>
         <div class="panel" id="rustyfiles">
@@ -364,8 +364,8 @@ rustcopy cp --dest "D:\backup" --from-list - \
 </footer>
 
 <script id="fallbackVersions" type="application/json">
-{"latest":"v0.2.0","all":[
- {"tag":"v0.2.0","date":"2026-12-10","notes_es":"La ventana, en 7 idiomas, con progreso, pausa y cancelación reales. Detección de rustyfiles y comprobación de actualizaciones.","notes_en":"The window, in 7 languages, with real progress, pause and cancel. rustyfiles detection and update check.","assets":[{"name":"RustCopy.exe","os":"windows","arch":"x64","kind":"gui","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/RustCopy.exe"},{"name":"rustcopy-cli.exe","os":"windows","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/rustcopy-cli.exe"},{"name":"rustcopy-linux-x64","os":"linux","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.0/rustcopy-linux-x64"}]},
+{"latest":"v0.2.1","all":[
+ {"tag":"v0.2.1","date":"2026-12-10","notes_es":"El contador de archivos avanza mientras copia, el límite de velocidad enseña su valor y la ventana arranca sin destino puesto. Los archivos se pueden arrastrar sobre el .exe y arrancar sola con --go.","notes_en":"The file counter moves while copying, the speed limit shows its value and the window starts with no destination set. Files can be dropped on the exe and it can start on its own with --go.","assets":[{"name":"RustCopy.exe","os":"windows","arch":"x64","kind":"gui","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.1/RustCopy.exe"},{"name":"rustcopy-cli.exe","os":"windows","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.1/rustcopy-cli.exe"},{"name":"rustcopy-linux-x64","os":"linux","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.2.1/rustcopy-linux-x64"}]},
  {"tag":"v0.1.0","date":"2026-12-10","notes_es":"Primera versión: motor de copia con cola, verificación, diario reanudable y contrato para rustyfiles.","notes_en":"First release: copy engine with queue, verification, resumable journal and the rustyfiles contract.","assets":[{"name":"rustycopier.exe","os":"windows","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.1.0/rustycopier.exe"},{"name":"rustycopier-linux-x64","os":"linux","arch":"x64","kind":"cli","url":"https://github.com/StudioLexair/rustcopy/releases/download/v0.1.0/rustycopier-linux-x64"}]}
 ]}
 </script>

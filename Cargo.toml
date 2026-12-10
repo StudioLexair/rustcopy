@@ -1,0 +1,22 @@
+[package]
+name = "rustycopier"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "A copy and move engine for Windows with a queue, verification and a resumable journal"
+license = "MIT"
+repository = "https://github.com/StudioLexair/rustycopier"
+readme = "README.md"
+
+[[bin]]
+name = "rustycopier"
+path = "src/main.rs"
+
+# No dependencies on purpose: one .exe, nothing to audit, nothing to download at build time.
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

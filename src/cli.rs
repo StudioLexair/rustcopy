@@ -124,7 +124,9 @@ fn default_threads() -> usize {
 }
 
 pub enum Parsed {
-    Run(Args),
+    /// Boxed: on Windows `Args` is wide enough that the plain variant would make every
+    /// `Parsed` this large, and clippy (rightly) says so.
+    Run(Box<Args>),
     Help,
     Version,
 }
@@ -209,7 +211,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Parsed, String> 
             return Err("resume no admite origenes: se leen del diario".into());
         }
         let _ = j;
-        return Ok(Parsed::Run(args));
+        return Ok(Parsed::Run(Box::new(args)));
     }
     if args.mode.is_none() {
         return Err("esperaba cp, mv o resume (prueba --help)".into());
@@ -220,7 +222,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Parsed, String> 
     if args.sources.is_empty() && args.from_list.is_none() {
         return Err("no hay origenes: pasalos detras de las opciones o usa --from-list -".into());
     }
-    Ok(Parsed::Run(args))
+    Ok(Parsed::Run(Box::new(args)))
 }
 
 fn take<I: Iterator<Item = String>>(it: &mut I, flag: &str) -> Result<String, String> {
@@ -242,7 +244,7 @@ mod tests {
         };
         assert_eq!(a.mode, Some(Mode::Copy));
         assert_eq!(a.sources.len(), 2);
-        assert_eq!(a.dest.unwrap().to_str().unwrap(), "D:/out");
+        assert_eq!(a.dest.as_ref().unwrap().to_str().unwrap(), "D:/out");
     }
 
     #[test]

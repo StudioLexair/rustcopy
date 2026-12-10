@@ -37,7 +37,7 @@ fn real_main() -> i32 {
             println!("rustycopier {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        Ok(Parsed::Run(args)) => run(args),
+        Ok(Parsed::Run(args)) => run(*args),
         Err(e) => {
             eprintln!("rustycopier: {e}");
             eprintln!("prueba: rustycopier --help");

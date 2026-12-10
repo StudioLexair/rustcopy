@@ -166,7 +166,8 @@ impl Feed {
     }
 
     pub fn finish(&self, end: End) {
-        self.finished_files.store(end.copied, Ordering::Relaxed);
+        self.finished_files
+            .store(end.copied + end.skipped + end.failed, Ordering::Relaxed);
         self.failed_files.store(end.failed, Ordering::Relaxed);
         self.skipped_files.store(end.skipped, Ordering::Relaxed);
         *lock(&self.phase) = if end.failed > 0 { Phase::Failed } else { Phase::Done };

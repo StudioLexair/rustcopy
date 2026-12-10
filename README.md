@@ -8,6 +8,8 @@ reanuda la copia** si se corta la luz.
 - **Descargar (Windows, sin instalador):** https://github.com/StudioLexair/rustcopy/releases/latest
 - **Motor sin dependencias**, MIT, sin telemetría.
 
+![La ventana de RustCopy copiando](docs/ventana-a-medias.png)
+
 ## Dos programas en uno
 
 | Archivo | Qué es | Para qué |
@@ -33,6 +35,13 @@ Una sola pantalla, sin menús escondidos:
   **abrir destino** al terminar.
 - **Detecta rustyfiles** si está instalado y te da la ruta lista para pegar (un clic la copia).
 - **Buscar actualizaciones** a mano: lee un JSON de la web y compara versiones. Nada más toca la red.
+- Se le pueden pasar archivos por argumento (arrastrarlos sobre el `.exe`, o desde el
+  Explorador) y arrancar sola:
+
+  ```
+  RustCopy.exe "C:\fotos" --dest "D:\backup" --limit 20M --threads 3 --go
+  ```
+
 - Todos los iconos están **dibujados en código** (líneas y formas): no hay ni un emoji ni un archivo
   de imagen.
 

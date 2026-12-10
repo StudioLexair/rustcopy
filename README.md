@@ -66,7 +66,7 @@ Para eso se usa `rustcopy.exe` (la consola), no la ventana.
 ```bash
 cargo test                                  # 39 pruebas
 cargo build --release --bin rustcopy        # consola, sin dependencias
-cargo build --release --bin RustCopy --features gui   # ventana (eframe/egui)
+cargo build --release --bin rustcopy-gui --features gui   # ventana (eframe/egui)
 ```
 
 Requisitos: Rust estable. En Windows, además, Visual Studio Build Tools con la carga de C++.

@@ -31,7 +31,7 @@ jobs:
       - name: clippy (motor y línea de comandos)
         run: cargo clippy --all-targets -- -D warnings
       - name: clippy (ventana)
-        run: cargo clippy --bin RustCopy --features gui -- -D warnings
+        run: cargo clippy --bin rustcopy-gui --features gui -- -D warnings
       - name: pruebas
         run: cargo test --all
 
@@ -47,14 +47,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: compilar la ventana
-        run: cargo build --release --bin RustCopy --features gui
+        run: cargo build --release --bin rustcopy-gui --features gui
       - name: compilar la linea de comandos
         run: cargo build --release --bin rustcopy
       - name: empaquetar
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/RustCopy.exe dist/RustCopy.exe
+          Copy-Item target/release/rustcopy-gui.exe dist/RustCopy.exe
           Copy-Item target/release/rustcopy.exe dist/rustcopy.exe
           Get-ChildItem dist | Select-Object Name,Length
       - uses: actions/upload-artifact@v4

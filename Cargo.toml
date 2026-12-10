@@ -16,8 +16,11 @@ path = "src/lib.rs"
 name = "rustcopy"
 path = "src/bin/rustcopy.rs"
 
+# El nombre del objetivo no puede ser "RustCopy": en Windows, RustCopy.exe y
+# rustcopy.exe serian el mismo archivo y uno pisaria al otro. Se compila como
+# rustcopy-gui y en la Release se publica con el nombre bonito, RustCopy.exe.
 [[bin]]
-name = "RustCopy"
+name = "rustcopy-gui"
 path = "src/bin/gui.rs"
 required-features = ["gui"]
 

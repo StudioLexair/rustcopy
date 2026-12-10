@@ -55,7 +55,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/rustcopy-gui.exe dist/RustCopy.exe
-          Copy-Item target/release/rustcopy.exe dist/rustcopy.exe
+          # En Windows no pueden convivir RustCopy.exe y rustcopy.exe: son el mismo archivo.
+          # La consola se publica como rustcopy-cli.exe.
+          Copy-Item target/release/rustcopy.exe dist/rustcopy-cli.exe
           Get-ChildItem dist | Select-Object Name,Length
       - uses: actions/upload-artifact@v4
         with:
@@ -95,7 +97,7 @@ jobs:
         run: |
           mkdir -p out
           cp dist/windows/RustCopy.exe out/
-          cp dist/windows/rustcopy.exe out/
+          cp dist/windows/rustcopy-cli.exe out/
           cp dist/linux/rustcopy-linux-x64 out/
           chmod +x out/rustcopy-linux-x64
           ls -l out

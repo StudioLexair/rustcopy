@@ -1,9 +1,9 @@
 # Integrar RustCopy en rustyfiles
 
 > **Ojo con los dos ejecutables.** El proyecto publica dos: **`RustCopy.exe`** es la ventana (no
-> escribe nada en stdout, así que no sirve para esto) y **`rustcopy.exe`** es la línea de comandos,
+> escribe nada en stdout, así que no sirve para esto) y **`rustcopy-cli.exe`** es la línea de comandos,
 > que es la que rustyfiles tiene que lanzar. En este documento, todos los comandos usan
-> `rustcopy.exe`.
+> `rustcopy-cli.exe`.
 
 Esta es la parte que de verdad os interesa: hacer que las copias que arranca rustyfiles pasen por
 vuestro copiador, sin ganchos del Explorador y sin depender de SuperCopier 4.
@@ -37,7 +37,7 @@ let r = if fast && !is_shell_name(&dest) && !sources.iter().any(|s| is_shell_nam
 };
 ```
 
-El plan es meter **una tercera rama delante** que llame a `rustcopy.exe`. Y no se pierde nada
+El plan es meter **una tercera rama delante** que llame a `rustcopy-cli.exe`. Y no se pierde nada
 importante, porque el copiador está diseñado para devolverle a rustyfiles lo que necesita: bytes para
 la barra (`--progress json`), cancelación (`child.kill()`), y la lista de lo copiado para **Deshacer**
 (`--results`, en texto escapado, sin JSON dentro de rutas).
@@ -48,7 +48,7 @@ Para probar la idea **hoy**, antes de pelearse con ajustes y traducciones. Añad
 `crates/rf-app/src/status_center.rs`:
 
 ```rust
-/// Vía rápida para probar la idea: `set RUSTYFILES_COPIER=C:\tools\rustcopy.exe`
+/// Vía rápida para probar la idea: `set RUSTYFILES_COPIER=C:\tools\rustcopy-cli.exe`
 /// Vacía o sin definir, rustyfiles copia como siempre.
 fn external_copier() -> Option<std::path::PathBuf> {
     std::env::var_os("RUSTYFILES_COPIER").map(std::path::PathBuf::from)
@@ -179,7 +179,7 @@ Compilación y prueba, sin tocar vuestros ajustes reales:
 
 ```powershell
 $env:RUSTYFILES_CONFIG_DIR = "$env:TEMP\rf-test"; $env:RUSTYFILES_MULTI_INSTANCE = "1"
-$env:RUSTYFILES_COPIER = "C:\tools\rustcopy.exe"
+$env:RUSTYFILES_COPIER = "C:\tools\rustcopy-cli.exe"
 cargo run --release -p rf-app --bin rustyfiles -- C:\una\carpeta
 ```
 

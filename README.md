@@ -13,7 +13,7 @@ reanuda la copia** si se corta la luz.
 | Archivo | Qué es | Para qué |
 |---|---|---|
 | `RustCopy.exe` | la ventana (7 idiomas, detecta el idioma del sistema) | doble clic y a copiar |
-| `rustcopy.exe` | la línea de comandos | scripts, y ser el motor de copia de rustyfiles |
+| `rustcopy-cli.exe` | la línea de comandos | scripts, y ser el motor de copia de rustyfiles |
 
 El `.exe` de Windows se compila con el runtime de C dentro (`+crt-static`), así que **no hace falta
 tener Rust ni Visual C++ instalado** para usarlo: se copia y se abre.
@@ -39,9 +39,9 @@ Una sola pantalla, sin menús escondidos:
 ## La línea de comandos
 
 ```
-rustcopy cp --dest <CARPETA> [ORIGEN...]
-rustcopy mv --dest <CARPETA> [ORIGEN...]
-rustcopy resume <DIARIO>
+rustcopy-cli cp --dest <CARPETA> [ORIGEN...]
+rustcopy-cli mv --dest <CARPETA> [ORIGEN...]
+rustcopy-cli resume <DIARIO>
 ```
 
 ```
@@ -59,7 +59,7 @@ Códigos de salida: `0` bien · `1` hubo fallos · `2` uso incorrecto · `3` con
 ## Integración con rustyfiles
 
 Instrucciones y parche de tres puntos: [docs/INTEGRACION-rustyfiles.md](docs/INTEGRACION-rustyfiles.md).
-Para eso se usa `rustcopy.exe` (la consola), no la ventana.
+Para eso se usa `rustcopy-cli.exe` (la consola), no la ventana.
 
 ## Compilar
 

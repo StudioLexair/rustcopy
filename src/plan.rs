@@ -48,15 +48,6 @@ pub trait Asker {
     fn ask(&mut self, src: &Path, dst: &Path) -> Option<Act>;
 }
 
-/// An asker that cannot ask: used when there is no console (a script, a pipe, CI).
-pub struct NoAsker;
-
-impl Asker for NoAsker {
-    fn ask(&mut self, _src: &Path, _dst: &Path) -> Option<Act> {
-        None
-    }
-}
-
 /// Reads answers from the console, and remembers "do this for all of them".
 pub struct ConsoleAsker {
     sticky: Option<Act>,
@@ -94,9 +85,8 @@ impl Asker for ConsoleAsker {
         if let Some(a) = self.sticky {
             return Some(a);
         }
-        if self.console.is_none() {
-            return None;
-        }
+        // Sin consola no se puede preguntar: quien llama ya habrá elegido una politica fija.
+        self.console.as_ref()?;
         eprintln!(
             "\nconflicto: ya existe\n  {}\ny el original\n  {}\n  [r] reemplazar  [o] omitir  [a] conservar ambos  [R] reemplazar todo  [O] omitir todo  [x] cancelar",
             dst.display(),
@@ -105,20 +95,16 @@ impl Asker for ConsoleAsker {
         loop {
             eprint!("  > ");
             let _ = std::io::stderr().flush();
-            let answer = match self.read_line() {
-                Some(a) => a,
-                None => return None,
-            };
+            let answer = self.read_line()?;
             match answer.as_str() {
-                "r" | "R" | "s" | "S" => {
-                    let act = if answer == "r" { Act::Overwrite } else if answer == "R" { Act::Overwrite } else { Act::Skip };
-                    if answer == "R" || answer == "S" {
-                        self.sticky = Some(act);
+                "r" | "R" => {
+                    if answer == "R" {
+                        self.sticky = Some(Act::Overwrite);
                     }
-                    return Some(act);
+                    return Some(Act::Overwrite);
                 }
-                "o" | "O" => {
-                    if answer == "O" {
+                "o" | "O" | "s" | "S" => {
+                    if answer != "o" {
                         self.sticky = Some(Act::Skip);
                     }
                     return Some(Act::Skip);
@@ -397,7 +383,7 @@ mod tests {
         std::fs::write(&src, b"hello").unwrap();
         let dest = d.join("out");
         let mut asker = Always(Act::Overwrite);
-        let job = build(&[src.clone()], &dest, Policy::Overwrite, &mut asker).unwrap();
+        let job = build(std::slice::from_ref(&src), &dest, Policy::Overwrite, &mut asker).unwrap();
         assert_eq!(job.pairs.len(), 1);
         assert_eq!(job.pairs[0].dst, dest.join("a.txt"));
         assert_eq!(job.total, 5);
@@ -454,7 +440,7 @@ mod tests {
         let src = d.join("mine");
         std::fs::create_dir_all(&src).unwrap();
         let mut asker = Always(Act::Overwrite);
-        let job = build(&[src.clone()], &src, Policy::Overwrite, &mut asker).unwrap();
+        let job = build(std::slice::from_ref(&src), &src, Policy::Overwrite, &mut asker).unwrap();
         assert!(job.pairs.is_empty());
         assert!(job.notes.iter().any(|n| n.contains("dentro del destino")));
         std::fs::remove_dir_all(&d).ok();

@@ -175,12 +175,12 @@ fn worker(sh: &Shared<'_>) {
             Ok(()) => {
                 sh.copied.fetch_add(1, Ordering::Relaxed);
                 sh.rep.file(&pair.src, &pair.dst, "ok", None);
-                if let Some(r) = lock(&sh.results).as_mut() {
+                if let Some(r) = lock(sh.results).as_mut() {
                     if let Err(e) = r.ok(&pair.src, &pair.dst) {
                         eprintln!("aviso: no se pudo anotar el resultado: {e}");
                     }
                 }
-                if let Some(j) = lock(&sh.journal).as_mut() {
+                if let Some(j) = lock(sh.journal).as_mut() {
                     if let Err(e) = j.mark(i) {
                         // A journal that cannot be written is worth a warning, not a failure:
                         // the copy is still correct, only `resume` gets weaker.
@@ -191,7 +191,7 @@ fn worker(sh: &Shared<'_>) {
             Err(e) => {
                 sh.failed.fetch_add(1, Ordering::Relaxed);
                 sh.rep.file(&pair.src, &pair.dst, "fail", Some(&e));
-                if let Some(r) = lock(&sh.results).as_mut() {
+                if let Some(r) = lock(sh.results).as_mut() {
                     let _ = r.fail(&pair.src, &e);
                 }
                 lock(&sh.errors).push((pair.src.clone(), e));
@@ -206,11 +206,9 @@ fn copy_one(p: &Pair, sh: &Shared<'_>) -> Result<(), String> {
     }
 
     // A move on the same volume is a rename: instant, no bytes, nothing to verify.
-    if sh.opts.move_mode {
-        if !p.dst.exists() && fs::rename(&p.src, &p.dst).is_ok() {
-            sh.rep.add_bytes(p.size);
-            return Ok(());
-        }
+    if sh.opts.move_mode && !p.dst.exists() && fs::rename(&p.src, &p.dst).is_ok() {
+        sh.rep.add_bytes(p.size);
+        return Ok(());
     }
 
     let part = part_path(&p.dst);

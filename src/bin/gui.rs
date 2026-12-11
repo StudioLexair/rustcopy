@@ -169,6 +169,7 @@ struct App {
     explorer_sort: ExplorerSort,
     explorer_favorites: Vec<PathBuf>,
     explorer_preview: Option<PathBuf>,
+    explorer_preview_image: Option<(PathBuf, egui::TextureHandle)>,
     picker: Option<Picker>,
     rusty: Option<PathBuf>,
     updating: bool,
@@ -236,6 +237,7 @@ impl App {
             explorer_sort: ExplorerSort::Name,
             explorer_favorites: read_explorer_favorites(),
             explorer_preview: None,
+            explorer_preview_image: None,
             picker: None,
             rusty: detect::rustyfiles(),
             updating: false,
@@ -538,6 +540,7 @@ impl App {
         self.explorer_entries.clear();
         self.explorer_selected.clear();
         self.explorer_preview = None;
+        self.explorer_preview_image = None;
         self.explorer_error = None;
         if let Some(dir) = self.explorer_path.clone() {
             self.explorer_address = dir.display().to_string();
@@ -815,7 +818,11 @@ impl App {
             if let Some(path) = open_path {
                 self.navigate_explorer(Some(path));
             } else if let Some(path) = clicked_path {
-                self.explorer_preview = (!path.is_dir()).then(|| path.clone());
+                let next_preview = (!path.is_dir()).then(|| path.clone());
+                if self.explorer_preview != next_preview {
+                    self.explorer_preview_image = None;
+                }
+                self.explorer_preview = next_preview;
                 if ctrl_click {
                     if !self.explorer_selected.insert(path.clone()) {
                         self.explorer_selected.remove(&path);
@@ -851,7 +858,15 @@ impl App {
 
             if let Some(path) = self.explorer_preview.clone() {
                 if path.is_file() {
-                    explorer_preview_panel(ui, &path, self.lang);
+                    if is_image_file(&path)
+                        && self.explorer_preview_image.as_ref().map(|(cached, _)| cached != &path).unwrap_or(true)
+                    {
+                        self.explorer_preview_image = load_image_preview(ui.ctx(), &path).map(|texture| (path.clone(), texture));
+                    }
+                    let texture = self.explorer_preview_image.as_ref()
+                        .filter(|(cached, _)| cached == &path)
+                        .map(|(_, texture)| texture);
+                    explorer_preview_panel(ui, &path, self.lang, texture);
                 }
             }
 
@@ -2024,7 +2039,7 @@ fn dir_size(p: &Path, depth: usize) -> u64 {
     total
 }
 
-fn explorer_preview_panel(ui: &mut egui::Ui, path: &Path, lang: Lang) {
+fn explorer_preview_panel(ui: &mut egui::Ui, path: &Path, lang: Lang, image: Option<&egui::TextureHandle>) {
     egui::Frame::none()
         .fill(PANEL)
         .rounding(Rounding::same(9.0))
@@ -2039,7 +2054,9 @@ fn explorer_preview_panel(ui: &mut egui::Ui, path: &Path, lang: Lang) {
                         .color(MUTED));
                 });
             }
-            if let Some(text) = preview_text(path) {
+            if let Some(texture) = image {
+                ui.image((texture.id(), Vec2::new(360.0, 180.0)));
+            } else if let Some(text) = preview_text(path) {
                 egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                     ui.label(RichText::new(text).size(11.0).monospace().color(TEXT));
                 });
@@ -2047,6 +2064,23 @@ fn explorer_preview_panel(ui: &mut egui::Ui, path: &Path, lang: Lang) {
                 ui.label(RichText::new(path.display().to_string()).size(11.0).color(MUTED));
             }
         });
+}
+
+fn is_image_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp"
+    )
+}
+
+fn load_image_preview(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+    if std::fs::metadata(path).ok()?.len() > 32 * 1024 * 1024 {
+        return None;
+    }
+    let rgba = image::open(path).ok()?.thumbnail(640, 360).to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    Some(ctx.load_texture("rustcopy-file-preview", color, egui::TextureOptions::LINEAR))
 }
 
 fn preview_text(path: &Path) -> Option<String> {

@@ -172,43 +172,42 @@ struct Verb {
 fn verbs(exe: &Path) -> Vec<Verb> {
     let e = exe.display().to_string();
     let cmd = |tail: &str| format!("\"{e}\" {tail}");
-    let mut v = Vec::with_capacity(6);
-
-    // Archivos sueltos: «Copiar con RustCopy».
-    v.push(Verb {
-        key: r"Software\Classes\*\shell\RustCopyCopy".into(),
-        label: Key::MenuCopy,
-        args: cmd("--copy \"%1\""),
-    });
-    // Carpetas: copiarlas o pegar dentro de ellas.
-    v.push(Verb {
-        key: r"Software\Classes\Directory\shell\RustCopyCopy".into(),
-        label: Key::MenuCopy,
-        args: cmd("--copy \"%1\""),
-    });
-    v.push(Verb {
-        key: r"Software\Classes\Directory\shell\RustCopyPaste".into(),
-        label: Key::MenuPaste,
-        args: cmd("--paste \"%1\""),
-    });
-    // Fondo de una carpeta abierta: pegar aquí.
-    v.push(Verb {
-        key: r"Software\Classes\Directory\Background\shell\RustCopyPaste".into(),
-        label: Key::MenuPaste,
-        args: cmd("--paste \"%V\""),
-    });
-    // Raíces de unidad (C:\, D:\).
-    v.push(Verb {
-        key: r"Software\Classes\Drive\shell\RustCopyCopy".into(),
-        label: Key::MenuCopy,
-        args: cmd("--copy \"%1\""),
-    });
-    v.push(Verb {
-        key: r"Software\Classes\Drive\shell\RustCopyPaste".into(),
-        label: Key::MenuPaste,
-        args: cmd("--paste \"%1\""),
-    });
-    v
+    vec![
+        // Archivos sueltos: «Copiar con RustCopy».
+        Verb {
+            key: r"Software\Classes\*\shell\RustCopyCopy".into(),
+            label: Key::MenuCopy,
+            args: cmd("--copy \"%1\""),
+        },
+        // Carpetas: copiarlas, o pegar dentro de ellas.
+        Verb {
+            key: r"Software\Classes\Directory\shell\RustCopyCopy".into(),
+            label: Key::MenuCopy,
+            args: cmd("--copy \"%1\""),
+        },
+        Verb {
+            key: r"Software\Classes\Directory\shell\RustCopyPaste".into(),
+            label: Key::MenuPaste,
+            args: cmd("--paste \"%1\""),
+        },
+        // Fondo de una carpeta abierta: pegar aquí.
+        Verb {
+            key: r"Software\Classes\Directory\Background\shell\RustCopyPaste".into(),
+            label: Key::MenuPaste,
+            args: cmd("--paste \"%V\""),
+        },
+        // Raíces de unidad (C:\, D:\).
+        Verb {
+            key: r"Software\Classes\Drive\shell\RustCopyCopy".into(),
+            label: Key::MenuCopy,
+            args: cmd("--copy \"%1\""),
+        },
+        Verb {
+            key: r"Software\Classes\Drive\shell\RustCopyPaste".into(),
+            label: Key::MenuPaste,
+            args: cmd("--paste \"%1\""),
+        },
+    ]
 }
 
 fn shortcut(lnk: &Path, target: &Path, arguments: &str, lang: Lang) -> Result<(), String> {

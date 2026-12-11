@@ -1,8 +1,53 @@
 {
   "generated": "2026-12-11",
-  "latest": "v0.3.1",
+  "latest": "v0.3.2",
   "site": "https://rustcopy.pages.dev/",
   "all": [
+    {
+      "tag": "v0.3.2",
+      "date": "2026-12-11",
+      "notes_es": "",
+      "notes_en": "**Full Changelog**: https://github.com/StudioLexair/rustcopy/compare/v0.3.1...v0.3.2",
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "RustCopy.exe",
+          "os": "windows",
+          "arch": "x64",
+          "kind": "gui",
+          "size": 4059136,
+          "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.3.2/RustCopy.exe",
+          "sha256": "07cd65e31ea60dbe3ffff3a9c8d3e2ae8c4461437da9bd806d20b1d773e4c519"
+        },
+        {
+          "name": "RustCopy-Setup.exe",
+          "os": "windows",
+          "arch": "x64",
+          "kind": "setup",
+          "size": 7586304,
+          "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.3.2/RustCopy-Setup.exe",
+          "sha256": "84258f48c6b0f2a2ae030a9ef407558e794f351c9de900d7ade1279bf801cc7d"
+        },
+        {
+          "name": "rustcopy-cli.exe",
+          "os": "windows",
+          "arch": "x64",
+          "kind": "cli",
+          "size": 468480,
+          "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.3.2/rustcopy-cli.exe",
+          "sha256": "35626cdaf5d2e25d791fb209c965cd6cbae6e0edbc9e1a128407625ea2c29cba"
+        },
+        {
+          "name": "rustcopy-linux-x64",
+          "os": "linux",
+          "arch": "x64",
+          "kind": "cli",
+          "size": 529720,
+          "url": "https://github.com/StudioLexair/rustcopy/releases/download/v0.3.2/rustcopy-linux-x64",
+          "sha256": "5b5ebf7e4ead92bcc7f11bb9334579a6d25e8070c6ce43fa901037818288abb3"
+        }
+      ]
+    },
     {
       "tag": "v0.3.1",
       "date": "2026-12-11",

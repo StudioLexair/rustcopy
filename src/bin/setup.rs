@@ -148,21 +148,21 @@ impl Setup {
         let (tx, rx) = mpsc::channel();
         self.install_rx = Some(rx);
         self.running = true;
-        self.progress = 0.02;
+        self.progress = 0.02_f32;
 
         thread::spawn(move || {
             let result = (|| -> Result<Vec<(bool, String)>, String> {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("Crear {}: {e}", dir.display()))?;
                 let exe = sysint::executable_in(&dir);
                 std::fs::write(&exe, payload).map_err(|e| format!("Escribir {}: {e}", exe.display()))?;
-                let _ = tx.send(InstallerEvent::Progress(0.08));
+                let _ = tx.send(InstallerEvent::Progress(0.08_f32));
                 let report = sysint::install_to_with_progress(
                     &exe,
                     lang,
                     &dir,
                     create_desktop,
                     |done, total, _label| {
-                        let fraction = 0.08 + 0.92 * done as f32 / total as f32;
+                        let fraction = 0.08_f32 + 0.92_f32 * done as f32 / total as f32;
                         let _ = tx.send(InstallerEvent::Progress(fraction));
                     },
                 );

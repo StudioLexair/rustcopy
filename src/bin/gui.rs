@@ -40,6 +40,12 @@ enum Mode {
     Move,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainView {
+    Transfer,
+    Explorer,
+}
+
 // ---------------------------------------------------------------- main
 
 fn main() -> eframe::Result<()> {
@@ -128,6 +134,14 @@ struct App {
     journal_on: bool,
     mode: Mode,
     feed: Arc<Feed>,
+    active_view: MainView,
+    explorer_path: Option<PathBuf>,
+    explorer_address: String,
+    explorer_entries: Vec<ExplorerEntry>,
+    explorer_selected: HashSet<PathBuf>,
+    explorer_query: String,
+    explorer_new_folder: String,
+    explorer_error: Option<String>,
     picker: Option<Picker>,
     rusty: Option<PathBuf>,
     updating: bool,
@@ -158,6 +172,15 @@ struct Entry {
     count: Option<usize>,
 }
 
+#[derive(Clone)]
+struct ExplorerEntry {
+    path: PathBuf,
+    is_dir: bool,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    drive_space: Option<(u64, u64)>,
+}
+
 impl App {
     fn new(lang: Lang) -> Self {
         // Sin destino puesto a proposito: la ventana ensena la pista y el usuario elige.
@@ -174,6 +197,14 @@ impl App {
             journal_on: true,
             mode: Mode::Copy,
             feed: Arc::new(Feed::new()),
+            active_view: MainView::Transfer,
+            explorer_path: None,
+            explorer_address: String::new(),
+            explorer_entries: Vec::new(),
+            explorer_selected: HashSet::new(),
+            explorer_query: String::new(),
+            explorer_new_folder: String::new(),
+            explorer_error: None,
             picker: None,
             rusty: detect::rustyfiles(),
             updating: false,
@@ -444,21 +475,25 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(Margin::same(18.0)))
             .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    let total = ui.available_width();
-                    let left = (total * 0.42).max(320.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(left, ui.available_height()),
-                        Layout::top_down(Align::Min),
-                        |ui| self.sources_panel(ui),
-                    );
-                    ui.add_space(14.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(ui.available_width(), ui.available_height()),
-                        Layout::top_down(Align::Min),
-                        |ui| self.dest_panel(ui),
-                    );
-                });
+                if self.active_view == MainView::Explorer {
+                    self.explorer_panel(ui);
+                } else {
+                    ui.horizontal_top(|ui| {
+                        let total = ui.available_width();
+                        let left = (total * 0.42).max(320.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(left, ui.available_height()),
+                            Layout::top_down(Align::Min),
+                            |ui| self.sources_panel(ui),
+                        );
+                        ui.add_space(14.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(ui.available_width(), ui.available_height()),
+                            Layout::top_down(Align::Min),
+                            |ui| self.dest_panel(ui),
+                        );
+                    });
+                }
             });
 
         if self.picker.is_some() {
@@ -468,6 +503,227 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn refresh_explorer(&mut self) {
+        self.explorer_entries.clear();
+        self.explorer_selected.clear();
+        self.explorer_error = None;
+        if let Some(dir) = self.explorer_path.clone() {
+            self.explorer_address = dir.display().to_string();
+            match std::fs::read_dir(&dir) {
+                Ok(items) => {
+                    for item in items.flatten() {
+                        let path = item.path();
+                        let Ok(meta) = item.metadata() else { continue };
+                        self.explorer_entries.push(ExplorerEntry {
+                            path,
+                            is_dir: meta.is_dir(),
+                            size: if meta.is_dir() { 0 } else { meta.len() },
+                            modified: meta.modified().ok(),
+                            drive_space: None,
+                        });
+                    }
+                }
+                Err(error) => self.explorer_error = Some(format!("{}: {error}", dir.display())),
+            }
+        } else {
+            self.explorer_address = self.t(i18n::Key::ThisPC).to_string();
+            #[cfg(windows)]
+            let roots: Vec<PathBuf> = ('A'..='Z')
+                .map(|letter| PathBuf::from(format!("{letter}:\\")))
+                .filter(|path| path.is_dir())
+                .collect();
+            #[cfg(not(windows))]
+            let roots: Vec<PathBuf> = vec![PathBuf::from("/")];
+            for path in roots {
+                self.explorer_entries.push(ExplorerEntry {
+                    drive_space: disk_space(&path),
+                    path,
+                    is_dir: true,
+                    size: 0,
+                    modified: None,
+                });
+            }
+        }
+        self.explorer_entries.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| file_name(&a.path).to_lowercase().cmp(&file_name(&b.path).to_lowercase()))
+        });
+    }
+
+    fn navigate_explorer(&mut self, path: Option<PathBuf>) {
+        self.explorer_path = path;
+        self.refresh_explorer();
+    }
+
+    fn explorer_panel(&mut self, ui: &mut egui::Ui) {
+        let new_folder_hint = self.t(i18n::Key::NewFolder).to_string();
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                if outline_button(ui, "this-pc", self.t(i18n::Key::ThisPC), Icon::FolderOpen).clicked() {
+                    self.navigate_explorer(None);
+                }
+                if outline_button(ui, "up", self.t(i18n::Key::Up), Icon::ArrowUp).clicked() {
+                    let parent = self.explorer_path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+                    self.navigate_explorer(parent);
+                }
+                if outline_button(ui, "refresh-explorer", self.t(i18n::Key::Refresh), Icon::Download).clicked() {
+                    self.refresh_explorer();
+                }
+                ui.add_space(4.0);
+                let address_width = (ui.available_width() - 58.0).max(150.0);
+                ui.add_sized(Vec2::new(address_width, 32.0), egui::TextEdit::singleline(&mut self.explorer_address));
+                if ui.button(RichText::new(self.t(i18n::Key::Choose)).color(TEXT)).clicked() {
+                    let text = self.explorer_address.trim().to_string();
+                    if text.eq_ignore_ascii_case(self.t(i18n::Key::ThisPC)) || text.is_empty() {
+                        self.navigate_explorer(None);
+                    } else {
+                        let path = PathBuf::from(text);
+                        if path.is_dir() {
+                            self.navigate_explorer(Some(path));
+                        } else {
+                            self.explorer_error = Some(format!("No se encuentra la carpeta: {}", path.display()));
+                        }
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.t(i18n::Key::SearchFiles)).size(12.0).color(MUTED));
+                ui.add_sized(Vec2::new(ui.available_width(), 32.0), egui::TextEdit::singleline(&mut self.explorer_query));
+            });
+            if let Some(error) = &self.explorer_error {
+                ui.label(RichText::new(error).size(12.0).color(ERR));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.explorer_address.as_str()).size(13.0).strong().color(TEXT));
+                if let Some(path) = &self.explorer_path {
+                    if let Some((available, total)) = disk_space(path) {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{} {} / {}", util::human(available), self.t(i18n::Key::FreeSpace), util::human(total)))
+                                .size(11.5)
+                                .color(MUTED));
+                        });
+                    }
+                }
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.t(i18n::Key::Name)).size(11.5).color(MUTED));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(self.t(i18n::Key::SizeModified)).size(11.5).color(MUTED));
+                });
+            });
+
+            let query = self.explorer_query.to_lowercase();
+            let rows: Vec<ExplorerEntry> = self.explorer_entries.iter()
+                .filter(|entry| query.is_empty() || file_name(&entry.path).to_lowercase().contains(&query))
+                .cloned()
+                .collect();
+            let mut open_path = None;
+            let mut clicked_path = None;
+            let mut ctrl_click = false;
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for entry in &rows {
+                    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
+                    let selected = self.explorer_selected.contains(&entry.path);
+                    if selected {
+                        ui.painter().rect_filled(rect, Rounding::same(7.0), ACCENT_SOFT);
+                    } else if response.hovered() {
+                        ui.painter().rect_filled(rect, Rounding::same(7.0), PANEL_HI);
+                    }
+                    let badge_rect = Rect::from_min_size(Pos2::new(rect.min.x + 7.0, rect.min.y + 8.0), Vec2::new(26.0, 22.0));
+                    if entry.is_dir {
+                        draw(ui.painter(), badge_rect.shrink(4.0), Icon::FolderOpen, ACCENT, 1.5);
+                    } else {
+                        draw_file_badge(ui.painter(), badge_rect, &entry.path);
+                    }
+                    let name = file_name(&entry.path);
+                    ui.painter().text(
+                        Pos2::new(badge_rect.max.x + 8.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        short(&name, 64),
+                        FontId::proportional(12.5),
+                        TEXT,
+                    );
+                    let details = if let Some((free, total)) = entry.drive_space {
+                        format!("{} {} / {}", util::human(free), self.t(i18n::Key::FreeSpace), util::human(total))
+                    } else if !entry.is_dir {
+                        let age = entry.modified.map(|time| format_age(time, self.lang)).unwrap_or_default();
+                        format!("{}  ·  {}", util::human(entry.size), age)
+                    } else {
+                        self.t(i18n::Key::Folder).to_string()
+                    };
+                    ui.painter().text(
+                        Pos2::new(rect.max.x - 10.0, rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        details,
+                        FontId::proportional(10.5),
+                        MUTED,
+                    );
+                    if response.clicked() {
+                        clicked_path = Some(entry.path.clone());
+                        ctrl_click = ui.input(|i| i.modifiers.ctrl);
+                    }
+                    if response.double_clicked() && entry.is_dir {
+                        open_path = Some(entry.path.clone());
+                    }
+                }
+            });
+            if let Some(path) = open_path {
+                self.navigate_explorer(Some(path));
+            } else if let Some(path) = clicked_path {
+                if ctrl_click {
+                    if !self.explorer_selected.insert(path.clone()) {
+                        self.explorer_selected.remove(&path);
+                    }
+                } else {
+                    self.explorer_selected.clear();
+                    self.explorer_selected.insert(path);
+                }
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                let selected_count = self.explorer_selected.len();
+                ui.label(RichText::new(format!("{selected_count} {}", self.t(i18n::Key::Selected))).size(11.5).color(MUTED));
+                if outline_button(ui, "add-selection", self.t(i18n::Key::AddSelection), Icon::Plus).clicked() {
+                    let chosen: Vec<_> = self.explorer_selected.iter().cloned().collect();
+                    for path in chosen { self.add(path); }
+                    self.active_view = MainView::Transfer;
+                }
+                if outline_button(ui, "set-destination", self.t(i18n::Key::SetDestination), Icon::FolderOpen).clicked() {
+                    let selected_dir = self.explorer_selected.iter().find(|p| p.is_dir()).cloned();
+                    let target = selected_dir.or_else(|| self.explorer_path.clone());
+                    if let Some(path) = target {
+                        self.dest = path.display().to_string();
+                        self.active_view = MainView::Transfer;
+                    }
+                }
+                ui.add_sized(Vec2::new(150.0, 32.0), egui::TextEdit::singleline(&mut self.explorer_new_folder)
+                    .hint_text(new_folder_hint.as_str()));
+                if outline_button(ui, "make-folder", self.t(i18n::Key::NewFolder), Icon::FolderPlus).clicked() {
+                    let name = self.explorer_new_folder.trim().to_string();
+                    let parent = self.explorer_path.clone().filter(|_| !name.is_empty());
+                    if let Some(parent) = parent {
+                        let path = parent.join(name);
+                        match std::fs::create_dir(&path) {
+                            Ok(()) => {
+                                self.explorer_new_folder.clear();
+                                self.refresh_explorer();
+                            }
+                            Err(error) => self.explorer_error = Some(format!("{}: {error}", path.display())),
+                        }
+                    }
+                }
+                if outline_button(ui, "open-location", self.t(i18n::Key::OpenFolder), Icon::FolderOpen).clicked() {
+                    if let Some(path) = &self.explorer_path { open_in_explorer(path); }
+                }
+            });
+        });
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             // logo: a rounded square with two arrows, drawn here and used as the window icon too
@@ -483,6 +739,15 @@ impl App {
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if segment(ui, self.t(i18n::Key::Explorer), self.active_view == MainView::Explorer).clicked() {
+                    self.active_view = MainView::Explorer;
+                    if self.explorer_entries.is_empty() {
+                        self.refresh_explorer();
+                    }
+                }
+                if segment(ui, self.t(i18n::Key::Transfer), self.active_view == MainView::Transfer).clicked() {
+                    self.active_view = MainView::Transfer;
+                }
                 egui::ComboBox::new("lang", "")
                     .selected_text(RichText::new(self.lang.name()).size(12.5).color(MUTED))
                     .width(112.0)
@@ -1586,6 +1851,63 @@ fn dir_size(p: &Path, depth: usize) -> u64 {
         }
     }
     total
+}
+
+fn format_age(time: std::time::SystemTime, lang: Lang) -> String {
+    let seconds = time.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+    if seconds < 60 {
+        i18n::Key::Now.text(lang).into()
+    } else if seconds < 3_600 {
+        format!("{} {}", seconds / 60, i18n::Key::MinutesShort.text(lang))
+    } else if seconds < 86_400 {
+        format!("{} {}", seconds / 3_600, i18n::Key::HoursShort.text(lang))
+    } else {
+        format!("{} {}", seconds / 86_400, i18n::Key::DaysShort.text(lang))
+    }
+}
+
+fn draw_file_badge(p: &egui::Painter, rect: Rect, path: &Path) {
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let (tag, color) = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => ("IMG", Color32::from_rgb(0xD7, 0x73, 0x45)),
+        "mp4" | "mkv" | "avi" | "mov" | "webm" => ("VID", Color32::from_rgb(0xA7, 0x72, 0xE8)),
+        "mp3" | "wav" | "flac" | "aac" | "ogg" => ("AUD", Color32::from_rgb(0xD7, 0x5D, 0xA5)),
+        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "xls" | "xlsx" | "pptx" => {
+            ("DOC", Color32::from_rgb(0x5D, 0x9D, 0xE8))
+        }
+        "zip" | "7z" | "rar" | "tar" | "gz" => ("ZIP", Color32::from_rgb(0xD6, 0xA2, 0x3E)),
+        "rs" | "js" | "ts" | "tsx" | "jsx" | "py" | "html" | "css" | "json" | "toml" | "yml" | "yaml" => {
+            ("DEV", Color32::from_rgb(0x4B, 0xC0, 0x93))
+        }
+        "exe" | "msi" | "dll" | "bat" | "sh" => ("APP", Color32::from_rgb(0xE7, 0x63, 0x55)),
+        _ => ("FILE", MUTED),
+    };
+    p.rect_filled(rect, Rounding::same(4.0), color.gamma_multiply(0.22));
+    p.rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.0_f32, color));
+    p.text(rect.center(), Align2::CENTER_CENTER, tag, FontId::proportional(7.5), color);
+}
+
+#[cfg(windows)]
+fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            available: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut available, mut total, mut free) = (0_u64, 0_u64, 0_u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
+    (ok != 0).then_some((available, total))
+}
+
+#[cfg(not(windows))]
+fn disk_space(_path: &Path) -> Option<(u64, u64)> {
+    None
 }
 
 fn open_in_explorer(p: &Path) {

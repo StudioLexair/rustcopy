@@ -151,7 +151,13 @@ impl NoWindow for Command {
 fn reg_add(key: &str, values: &[(&str, &str)]) -> Result<(), String> {
     let mut args: Vec<String> = vec!["add".into(), key.into(), "/f".into()];
     for (name, data) in values {
-        args.extend(["/v".into(), (*name).into(), "/t".into(), "REG_SZ".into(), "/d".into(), (*data).into()]);
+        // El valor por defecto de una clave se escribe con /ve; con /v "" reg.exe no hace nada
+        // (y entonces el menú contextual saldría sin nombre y sin comando).
+        if name.is_empty() {
+            args.extend(["/ve".into(), "/t".into(), "REG_SZ".into(), "/d".into(), (*data).into()]);
+        } else {
+            args.extend(["/v".into(), (*name).into(), "/t".into(), "REG_SZ".into(), "/d".into(), (*data).into()]);
+        }
     }
     run("reg", &args)
 }

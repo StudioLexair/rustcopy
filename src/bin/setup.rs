@@ -165,12 +165,12 @@ impl eframe::App for Setup {
                         );
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
-                            if big_button(ui, &self.t(Key::Install), true).clicked() && !self.running {
+                            if big_button(ui, self.t(Key::Install), true).clicked() && !self.running {
                                 self.running = true;
                                 self.install();
                                 self.running = false;
                             }
-                            if outline_button(ui, &self.t(Key::Uninstall)).clicked() && !self.running {
+                            if outline_button(ui, self.t(Key::Uninstall)).clicked() && !self.running {
                                 self.running = true;
                                 self.uninstall();
                                 self.running = false;

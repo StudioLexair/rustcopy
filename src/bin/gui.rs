@@ -159,6 +159,8 @@ struct App {
     feed: Arc<Feed>,
     active_view: MainView,
     explorer_path: Option<PathBuf>,
+    explorer_back: Vec<Option<PathBuf>>,
+    explorer_forward: Vec<Option<PathBuf>>,
     explorer_address: String,
     explorer_entries: Vec<ExplorerEntry>,
     explorer_selected: HashSet<PathBuf>,
@@ -227,6 +229,8 @@ impl App {
             feed: Arc::new(Feed::new()),
             active_view: MainView::Transfer,
             explorer_path: None,
+            explorer_back: Vec::new(),
+            explorer_forward: Vec::new(),
             explorer_address: String::new(),
             explorer_entries: Vec::new(),
             explorer_selected: HashSet::new(),
@@ -587,8 +591,31 @@ impl App {
     }
 
     fn navigate_explorer(&mut self, path: Option<PathBuf>) {
-        self.explorer_path = path;
-        self.refresh_explorer();
+        if self.explorer_path != path {
+            self.explorer_back.push(self.explorer_path.clone());
+            if self.explorer_back.len() > 40 {
+                self.explorer_back.remove(0);
+            }
+            self.explorer_forward.clear();
+            self.explorer_path = path;
+            self.refresh_explorer();
+        }
+    }
+
+    fn explorer_back(&mut self) {
+        if let Some(path) = self.explorer_back.pop() {
+            self.explorer_forward.push(self.explorer_path.clone());
+            self.explorer_path = path;
+            self.refresh_explorer();
+        }
+    }
+
+    fn explorer_forward(&mut self) {
+        if let Some(path) = self.explorer_forward.pop() {
+            self.explorer_back.push(self.explorer_path.clone());
+            self.explorer_path = path;
+            self.refresh_explorer();
+        }
     }
 
     fn toggle_explorer_favorite(&mut self, path: PathBuf) {
@@ -614,6 +641,12 @@ impl App {
         let favorite_action_label = self.t(i18n::Key::AddFavorite).to_string();
         card(ui, |ui| {
             ui.horizontal(|ui| {
+                if ui.add_enabled(!self.explorer_back.is_empty(), egui::Button::new(self.t(i18n::Key::Back))).clicked() {
+                    self.explorer_back();
+                }
+                if ui.add_enabled(!self.explorer_forward.is_empty(), egui::Button::new(self.t(i18n::Key::Forward))).clicked() {
+                    self.explorer_forward();
+                }
                 if outline_button(ui, "this-pc", self.t(i18n::Key::ThisPC), Icon::FolderOpen).clicked() {
                     self.navigate_explorer(None);
                 }

@@ -7,7 +7,7 @@ use crate::util::parse_size;
 use crate::verify::Verify;
 
 pub const USAGE: &str = "\
-rustcopy 0.3.7 - copiador y movedor con cola, verificacion y diario reanudable
+rustcopy 0.3.8 - copiador y movedor con cola, verificacion y diario reanudable
 
 USO
   rustcopy cp --dest <CARPETA> [ORIGEN...]     copiar

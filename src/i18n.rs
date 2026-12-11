@@ -246,6 +246,8 @@ texts! {
     SortSize = ["Tamaño", "Size", "Größe", "Taille", "Tamanho", "Dimensione", "Boyut"];
     SortModified = ["Fecha de modificación", "Date modified", "Änderungsdatum", "Date de modification", "Data de modificação", "Data modifica", "Değiştirilme tarihi"];
     OpenItem = ["Abrir", "Open", "Öffnen", "Ouvrir", "Abrir", "Apri", "Aç"];
+    Back = ["Atrás", "Back", "Zurück", "Retour", "Voltar", "Indietro", "Geri"];
+    Forward = ["Adelante", "Forward", "Vorwärts", "Suivant", "Avançar", "Avanti", "İleri"];
     CopyPath = ["Copiar ruta", "Copy path", "Pfad kopieren", "Copier le chemin", "Copiar caminho", "Copia percorso", "Yolu kopyala"];
     Preview = ["Vista previa", "Preview", "Vorschau", "Aperçu", "Pré-visualização", "Anteprima", "Önizleme"];
     AddFiles = ["Añadir archivos", "Add files", "Dateien hinzufügen", "Ajouter des fichiers", "Adicionar ficheiros", "Aggiungi file", "Dosya ekle"];

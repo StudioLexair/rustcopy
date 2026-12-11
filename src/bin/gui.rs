@@ -6,6 +6,7 @@
 //! There is no icon font or emoji anywhere in the interface.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -58,6 +59,14 @@ enum ExplorerSort {
     Name,
     Size,
     Modified,
+}
+
+enum ExplorerAction {
+    AddToTransfer(PathBuf),
+    SetDestination(PathBuf),
+    Open(PathBuf),
+    CopyPath(PathBuf),
+    Favorite(PathBuf),
 }
 
 // ---------------------------------------------------------------- main
@@ -159,6 +168,7 @@ struct App {
     explorer_filter: ExplorerFilter,
     explorer_sort: ExplorerSort,
     explorer_favorites: Vec<PathBuf>,
+    explorer_preview: Option<PathBuf>,
     picker: Option<Picker>,
     rusty: Option<PathBuf>,
     updating: bool,
@@ -225,6 +235,7 @@ impl App {
             explorer_filter: ExplorerFilter::All,
             explorer_sort: ExplorerSort::Name,
             explorer_favorites: read_explorer_favorites(),
+            explorer_preview: None,
             picker: None,
             rusty: detect::rustyfiles(),
             updating: false,
@@ -526,6 +537,7 @@ impl App {
     fn refresh_explorer(&mut self) {
         self.explorer_entries.clear();
         self.explorer_selected.clear();
+        self.explorer_preview = None;
         self.explorer_error = None;
         if let Some(dir) = self.explorer_path.clone() {
             self.explorer_address = dir.display().to_string();
@@ -592,6 +604,11 @@ impl App {
 
     fn explorer_panel(&mut self, ui: &mut egui::Ui) {
         let new_folder_hint = self.t(i18n::Key::NewFolder).to_string();
+        let add_action_label = self.t(i18n::Key::AddSelection).to_string();
+        let destination_action_label = self.t(i18n::Key::SetDestination).to_string();
+        let open_action_label = self.t(i18n::Key::OpenItem).to_string();
+        let copy_path_label = self.t(i18n::Key::CopyPath).to_string();
+        let favorite_action_label = self.t(i18n::Key::AddFavorite).to_string();
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 if outline_button(ui, "this-pc", self.t(i18n::Key::ThisPC), Icon::FolderOpen).clicked() {
@@ -721,6 +738,7 @@ impl App {
             let mut open_path = None;
             let mut clicked_path = None;
             let mut ctrl_click = false;
+            let mut context_action = None;
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 for entry in &rows {
                     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
@@ -763,14 +781,41 @@ impl App {
                         clicked_path = Some(entry.path.clone());
                         ctrl_click = ui.input(|i| i.modifiers.ctrl);
                     }
-                    if response.double_clicked() && entry.is_dir {
-                        open_path = Some(entry.path.clone());
+                    if response.double_clicked() {
+                        if entry.is_dir {
+                            open_path = Some(entry.path.clone());
+                        } else {
+                            open_default(&entry.path);
+                        }
                     }
+                    response.context_menu(|ui| {
+                        if ui.button(&add_action_label).clicked() {
+                            context_action = Some(ExplorerAction::AddToTransfer(entry.path.clone()));
+                            ui.close_menu();
+                        }
+                        if entry.is_dir && ui.button(&destination_action_label).clicked() {
+                            context_action = Some(ExplorerAction::SetDestination(entry.path.clone()));
+                            ui.close_menu();
+                        }
+                        if ui.button(&open_action_label).clicked() {
+                            context_action = Some(ExplorerAction::Open(entry.path.clone()));
+                            ui.close_menu();
+                        }
+                        if ui.button(&copy_path_label).clicked() {
+                            context_action = Some(ExplorerAction::CopyPath(entry.path.clone()));
+                            ui.close_menu();
+                        }
+                        if entry.is_dir && ui.button(&favorite_action_label).clicked() {
+                            context_action = Some(ExplorerAction::Favorite(entry.path.clone()));
+                            ui.close_menu();
+                        }
+                    });
                 }
             });
             if let Some(path) = open_path {
                 self.navigate_explorer(Some(path));
             } else if let Some(path) = clicked_path {
+                self.explorer_preview = (!path.is_dir()).then(|| path.clone());
                 if ctrl_click {
                     if !self.explorer_selected.insert(path.clone()) {
                         self.explorer_selected.remove(&path);
@@ -778,6 +823,35 @@ impl App {
                 } else {
                     self.explorer_selected.clear();
                     self.explorer_selected.insert(path);
+                }
+            }
+            if let Some(action) = context_action {
+                match action {
+                    ExplorerAction::AddToTransfer(path) => {
+                        self.add(path);
+                        self.active_view = MainView::Transfer;
+                    }
+                    ExplorerAction::SetDestination(path) => {
+                        self.dest = path.display().to_string();
+                        self.active_view = MainView::Transfer;
+                    }
+                    ExplorerAction::Open(path) => {
+                        if path.is_dir() {
+                            self.navigate_explorer(Some(path));
+                        } else {
+                            open_default(&path);
+                        }
+                    }
+                    ExplorerAction::CopyPath(path) => {
+                        ui.output_mut(|o| o.copied_text = path.display().to_string());
+                    }
+                    ExplorerAction::Favorite(path) => self.toggle_explorer_favorite(path),
+                }
+            }
+
+            if let Some(path) = self.explorer_preview.clone() {
+                if path.is_file() {
+                    explorer_preview_panel(ui, &path, self.lang);
                 }
             }
 
@@ -1948,6 +2022,76 @@ fn dir_size(p: &Path, depth: usize) -> u64 {
         }
     }
     total
+}
+
+fn explorer_preview_panel(ui: &mut egui::Ui, path: &Path, lang: Lang) {
+    egui::Frame::none()
+        .fill(PANEL)
+        .rounding(Rounding::same(9.0))
+        .stroke(Stroke::new(1.0_f32, LINE))
+        .inner_margin(Margin::same(10.0))
+        .show(ui, |ui| {
+            if let Ok(meta) = std::fs::metadata(path) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(i18n::Key::Preview.text(lang)).size(12.0).strong().color(TEXT));
+                    ui.label(RichText::new(format!("{} · {}", file_name(path), util::human(meta.len())))
+                        .size(11.5)
+                        .color(MUTED));
+                });
+            }
+            if let Some(text) = preview_text(path) {
+                egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                    ui.label(RichText::new(text).size(11.0).monospace().color(TEXT));
+                });
+            } else {
+                ui.label(RichText::new(path.display().to_string()).size(11.0).color(MUTED));
+            }
+        });
+}
+
+fn preview_text(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "txt" | "md" | "rs" | "toml" | "json" | "yaml" | "yml" | "ini" | "csv" | "log" | "html" | "css" | "js" | "ts" | "py" | "xml") {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(48 * 1024).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if std::fs::metadata(path).ok()?.len() > bytes.len() as u64 {
+        text.push_str("\n…");
+    }
+    Some(text)
+}
+
+fn open_default(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                operation: *const u16,
+                file: *const u16,
+                parameters: *const u16,
+                directory: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+        let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        let target: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
 }
 
 fn read_explorer_favorites() -> Vec<PathBuf> {

@@ -6,6 +6,8 @@
 //! y escribe el menú contextual en `HKCU`: no pide administrador.
 
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, Align2, Color32, FontId, Margin, RichText, Rounding, Stroke, Vec2};
 use rustcopy::i18n::{Key, Lang};
 use rustcopy::sysint;
@@ -21,14 +23,29 @@ const ERR: Color32 = Color32::from_rgb(0xF2, 0x55, 0x5A);
 
 /// El programa empaquetado por `build.rs` en tiempo de compilación.
 const PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.bin"));
+const LOGO_W: usize = 128;
+const LOGO_H: usize = 114;
+const LOGO_FRAME_MS: u64 = 110;
+const LOGO_FRAMES: [&[u8]; 9] = [
+    include_bytes!("../../assets/logo-frames/frame-00.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-01.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-02.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-03.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-04.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-05.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-06.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-07.rgba"),
+    include_bytes!("../../assets/logo-frames/frame-08.rgba"),
+];
 
 fn main() -> eframe::Result<()> {
     let lang = Lang::detect();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([620.0, 560.0])
-            .with_min_inner_size([560.0, 480.0])
+            .with_inner_size([620.0, 620.0])
+            .with_min_inner_size([560.0, 540.0])
             .with_title("RustCopy Setup")
+            .with_icon(std::sync::Arc::new(installer_icon()))
             .with_resizable(true),
         ..Default::default()
     };
@@ -40,6 +57,14 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(Setup::new(lang)))
         }),
     )
+}
+
+fn installer_icon() -> egui::IconData {
+    egui::IconData {
+        width: 64,
+        height: 64,
+        rgba: include_bytes!("../../assets/rustcopy-app-icon.rgba").to_vec(),
+    }
 }
 
 fn style(ctx: &egui::Context) {
@@ -60,11 +85,22 @@ struct Setup {
     log: Vec<(bool, String)>,
     running: bool,
     installed: bool,
+    logo_frame: usize,
+    logo_last_tick: Instant,
+    logo_texture: Option<egui::TextureHandle>,
 }
 
 impl Setup {
     fn new(lang: Lang) -> Self {
-        Setup { lang, log: Vec::new(), running: false, installed: sysint::is_installed() }
+        Setup {
+            lang,
+            log: Vec::new(),
+            running: false,
+            installed: sysint::is_installed(),
+            logo_frame: 0,
+            logo_last_tick: Instant::now(),
+            logo_texture: None,
+        }
     }
 
     fn t(&self, k: Key) -> &'static str {
@@ -117,26 +153,42 @@ impl Setup {
 
 impl eframe::App for Setup {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.logo_texture.is_none()
+            || self.logo_last_tick.elapsed() >= Duration::from_millis(LOGO_FRAME_MS)
+        {
+            if self.logo_texture.is_some() {
+                self.logo_frame = (self.logo_frame + 1) % LOGO_FRAMES.len();
+            }
+            let pixels = LOGO_FRAMES[self.logo_frame].to_vec();
+            let frame = egui::ColorImage::from_rgba_unmultiplied([LOGO_W, LOGO_H], &pixels);
+            self.logo_texture = Some(ctx.load_texture(
+                "rustcopy-animated-logo",
+                frame,
+                egui::TextureOptions::LINEAR,
+            ));
+            self.logo_last_tick = Instant::now();
+        }
+        ctx.request_repaint_after(Duration::from_millis(LOGO_FRAME_MS));
+
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(Margin::same(22.0)))
             .show(ctx, |ui| {
                 // cabecera
                 ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(38.0, 38.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, Rounding::same(10.0), ACCENT);
-                    ui.painter().rect_filled(
-                        egui::Rect::from_center_size(rect.center(), Vec2::new(18.0, 4.0)),
-                        Rounding::same(2.0),
-                        Color32::WHITE,
-                    );
+                    if let Some(texture) = &self.logo_texture {
+                        ui.image((texture.id(), Vec2::new(82.0, 73.0)));
+                    }
                     ui.vertical(|ui| {
-                        ui.add_space(2.0);
-                        ui.label(RichText::new("RustCopy").size(21.0).strong());
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("RustCopy").size(23.0).strong().color(TEXT));
                         ui.label(
                             RichText::new(format!("v{}  ·  {}", env!("CARGO_PKG_VERSION"), self.t(Key::Tagline)))
                                 .size(12.0)
                                 .color(MUTED),
                         );
+                        ui.label(RichText::new("Studio Lexair  ·  Gratis, apoyo voluntario")
+                            .size(11.5)
+                            .color(ACCENT));
                     });
                 });
 
@@ -148,7 +200,7 @@ impl eframe::App for Setup {
                     .stroke(Stroke::new(1.0_f32, LINE))
                     .inner_margin(Margin::same(16.0))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(self.t(Key::Install)).size(15.0).strong());
+                        ui.label(RichText::new(self.t(Key::Install)).size(15.0).strong().color(TEXT));
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(format!("{}: {}", "Carpeta", sysint::install_dir().display()))
@@ -185,7 +237,7 @@ impl eframe::App for Setup {
                 ui.add_space(12.0);
 
                 if !self.log.is_empty() {
-                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(270.0).show(ui, |ui| {
                         for (ok, line) in &self.log {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(if *ok { "OK" } else { "!" }).size(11.0).color(if *ok { OK } else { ERR }));
@@ -194,6 +246,18 @@ impl eframe::App for Setup {
                         }
                     });
                 }
+
+                ui.add_space(4.0);
+                ui.label(RichText::new("Desarrollado por Airien Yolexis Rojas Roque")
+                    .size(11.5)
+                    .color(MUTED));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("RustCopy es gratuito. Las donaciones son voluntarias.")
+                        .size(11.5)
+                        .color(MUTED));
+                    ui.hyperlink_to("Studio Lexair", "https://studiolexair.ddns.net")
+                        .on_hover_text("Visitar el sitio de Studio Lexair");
+                });
             });
     }
 

@@ -2,8 +2,8 @@
 //! The window. One screen, nothing hidden behind a menu: what to copy, where to, how, and what is
 //! happening right now.
 //!
-//! Every icon here is drawn with lines and shapes by this file. There is no icon font, no image
-//! asset and no emoji anywhere in the interface.
+//! Interface icons are drawn with lines and shapes; the window uses the official RustCopy artwork.
+//! There is no icon font or emoji anywhere in the interface.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -1489,45 +1489,13 @@ fn draw(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32, w: f32) {
     }
 }
 
-/// The window icon, built here so the program needs no image file. 64x64, rust orange, white arrows.
+/// Icono de ventana de 64 x 64, preparado desde el arte oficial de RustCopy.
 fn icon() -> egui::IconData {
-    let size = 64usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    let radius = 18.0f32;
-    for y in 0..size {
-        for x in 0..size {
-            let i = (y * size + x) * 4;
-            let fx = x as f32;
-            let fy = y as f32;
-            // rounded square
-            let inside = {
-                let cx = fx.clamp(radius, size as f32 - radius);
-                let cy = fy.clamp(radius, size as f32 - radius);
-                let dx = fx - cx;
-                let dy = fy - cy;
-                dx * dx + dy * dy <= radius * radius
-            };
-            if inside {
-                rgba[i] = ACCENT.r();
-                rgba[i + 1] = ACCENT.g();
-                rgba[i + 2] = ACCENT.b();
-                rgba[i + 3] = 255;
-            }
-            // two white bars and an arrow head
-            let bar = (fy > 20.0 && fy < 26.0 && fx > 12.0 && fx < 44.0)
-                || (fy > 38.0 && fy < 44.0 && fx > 12.0 && fx < 44.0);
-            let head = (32.0..=50.0).contains(&fy)
-                && (fx - 44.0).abs() <= (50.0 - fy).abs()
-                && (40.0..52.0).contains(&fx);
-            if bar || head {
-                rgba[i] = 255;
-                rgba[i + 1] = 255;
-                rgba[i + 2] = 255;
-                rgba[i + 3] = 255;
-            }
-        }
+    egui::IconData {
+        width: 64,
+        height: 64,
+        rgba: include_bytes!("../../assets/rustcopy-app-icon.rgba").to_vec(),
     }
-    egui::IconData { width: size as u32, height: size as u32, rgba }
 }
 
 // ---------------------------------------------------------------- small helpers

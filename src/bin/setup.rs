@@ -6,6 +6,9 @@
 //! y escribe el menú contextual en `HKCU`: no pide administrador.
 
 
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Margin, RichText, Rounding, Stroke, Vec2};
@@ -74,10 +77,18 @@ fn style(ctx: &egui::Context) {
     visuals.extreme_bg_color = Color32::from_rgb(0x0E, 0x12, 0x1A);
     visuals.override_text_color = Some(TEXT);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
     ctx.set_visuals(visuals);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     ctx.set_style(style);
+}
+
+enum InstallerEvent {
+    Progress(f32),
+    Finished(Result<Vec<(bool, String)>, String>),
 }
 
 struct Setup {
@@ -85,6 +96,10 @@ struct Setup {
     log: Vec<(bool, String)>,
     running: bool,
     installed: bool,
+    install_path: String,
+    create_desktop: bool,
+    progress: f32,
+    install_rx: Option<Receiver<InstallerEvent>>,
     logo_frame: usize,
     logo_last_tick: Instant,
     logo_texture: Option<egui::TextureHandle>,
@@ -97,6 +112,10 @@ impl Setup {
             log: Vec::new(),
             running: false,
             installed: sysint::is_installed(),
+            install_path: sysint::install_dir().display().to_string(),
+            create_desktop: true,
+            progress: 0.0,
+            install_rx: None,
             logo_frame: 0,
             logo_last_tick: Instant::now(),
             logo_texture: None,
@@ -113,30 +132,77 @@ impl Setup {
 
     fn install(&mut self) {
         self.log.clear();
-        let dir = sysint::install_dir();
+        let dir = PathBuf::from(self.install_path.trim());
         if PAYLOAD.is_empty() {
-            self.say(false, format!("{} (build.rs no encontro el programa)", dir.display()));
-        } else if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.say(false, format!("crear {}: {e}", dir.display()));
-        } else {
-            let exe = sysint::installed_exe();
-            match std::fs::write(&exe, PAYLOAD) {
-                Ok(()) => {
-                    self.say(true, format!("programa escrito en {}", exe.display()));
-                    let rep = sysint::install(&exe, self.lang);
-                    let install_ok = rep.failures() == 0;
-                    for (ok, line) in rep.lines() {
-                        self.say(ok, line);
-                    }
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
-                    }
-                    self.installed = install_ok && sysint::is_installed();
+            self.say(false, "El instalador no contiene el ejecutable de RustCopy.");
+            return;
+        }
+        if !dir.is_absolute() {
+            self.say(false, "Escribe una ruta completa, por ejemplo C:\\Programas\\RustCopy.");
+            return;
+        }
+
+        let payload = PAYLOAD.to_vec();
+        let lang = self.lang;
+        let create_desktop = self.create_desktop;
+        let (tx, rx) = mpsc::channel();
+        self.install_rx = Some(rx);
+        self.running = true;
+        self.progress = 0.02;
+
+        thread::spawn(move || {
+            let result = (|| -> Result<Vec<(bool, String)>, String> {
+                std::fs::create_dir_all(&dir).map_err(|e| format!("Crear {}: {e}", dir.display()))?;
+                let exe = sysint::executable_in(&dir);
+                std::fs::write(&exe, payload).map_err(|e| format!("Escribir {}: {e}", exe.display()))?;
+                let _ = tx.send(InstallerEvent::Progress(0.08));
+                let report = sysint::install_to_with_progress(
+                    &exe,
+                    lang,
+                    &dir,
+                    create_desktop,
+                    |done, total, _label| {
+                        let fraction = 0.08 + 0.92 * done as f32 / total as f32;
+                        let _ = tx.send(InstallerEvent::Progress(fraction));
+                    },
+                );
+                Ok(report.lines())
+            })();
+            let _ = tx.send(InstallerEvent::Finished(result));
+        });
+    }
+
+    fn poll_install(&mut self) {
+        let events: Vec<_> = self.install_rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        for event in events {
+            match event {
+                InstallerEvent::Progress(fraction) => {
+                    self.progress = fraction.clamp(0.0, 1.0);
                 }
-                Err(e) => self.say(false, format!("escribir {}: {e}", exe.display())),
+                InstallerEvent::Finished(Ok(lines)) => {
+                    self.installed = lines.iter().all(|(ok, _)| *ok) && sysint::is_installed();
+                    self.log = lines;
+                    self.running = false;
+                    self.progress = if self.installed { 1.0 } else { self.progress };
+                    if self.installed {
+                        self.say(true, self.t(Key::InstallDone).to_string());
+                    }
+                }
+                InstallerEvent::Finished(Err(error)) => {
+                    self.say(false, error);
+                    self.running = false;
+                    self.installed = false;
+                }
             }
+        }
+        if !self.running {
+            self.install_rx = None;
+        }
+    }
+
+    fn choose_install_dir(&mut self) {
+        if let Some(dir) = sysint::browse_install_dir(Path::new(&self.install_path)) {
+            self.install_path = dir.display().to_string();
         }
     }
 
@@ -153,6 +219,7 @@ impl Setup {
 
 impl eframe::App for Setup {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_install();
         if self.logo_texture.is_none()
             || self.logo_last_tick.elapsed() >= Duration::from_millis(LOGO_FRAME_MS)
         {
@@ -169,6 +236,7 @@ impl eframe::App for Setup {
             self.logo_last_tick = Instant::now();
         }
         ctx.request_repaint_after(Duration::from_millis(LOGO_FRAME_MS));
+        let create_desktop_label = self.t(Key::CreateDesktop).to_string();
 
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(Margin::same(22.0)))
@@ -202,10 +270,24 @@ impl eframe::App for Setup {
                     .show(ui, |ui| {
                         ui.label(RichText::new(self.t(Key::Install)).size(15.0).strong().color(TEXT));
                         ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!("{}: {}", "Carpeta", sysint::install_dir().display()))
-                                .size(12.0)
-                                .color(MUTED),
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(self.t(Key::InstallLocation)).size(12.0).color(TEXT));
+                        ui.horizontal(|ui| {
+                            let edit_width = (ui.available_width() - 98.0).max(140.0);
+                            ui.add_enabled(
+                                !self.running,
+                                egui::TextEdit::singleline(&mut self.install_path).desired_width(edit_width),
+                            );
+                            if ui.add_enabled(!self.running, egui::Button::new(self.t(Key::Browse))).clicked() {
+                                self.choose_install_dir();
+                            }
+                        });
+                        ui.add_enabled(
+                            !self.running,
+                            egui::Checkbox::new(
+                                &mut self.create_desktop,
+                                RichText::new(create_desktop_label.clone()).color(TEXT),
+                            ),
                         );
                         ui.label(
                             RichText::new(format!(
@@ -219,9 +301,7 @@ impl eframe::App for Setup {
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             if big_button(ui, self.t(Key::Install), true).clicked() && !self.running {
-                                self.running = true;
                                 self.install();
-                                self.running = false;
                             }
                             if outline_button(ui, self.t(Key::Uninstall)).clicked() && !self.running {
                                 self.running = true;
@@ -229,9 +309,14 @@ impl eframe::App for Setup {
                                 self.running = false;
                             }
                             if self.installed {
-                                ui.label(RichText::new("•").color(OK));
+                                ui.label(RichText::new(self.t(Key::Installed)).size(11.5).color(OK));
                             }
                         });
+                        if self.running {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(self.t(Key::InstallProgress)).size(12.0).color(TEXT));
+                            ui.add(egui::ProgressBar::new(self.progress).show_percentage());
+                        }
                     });
 
                 ui.add_space(12.0);

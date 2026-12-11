@@ -15,15 +15,40 @@ use crate::i18n::{Key, Lang};
 
 /// Dónde se instala: `%LOCALAPPDATA%\Programs\RustCopy`, la carpeta correcta para programas de
 /// un solo usuario (no requiere permisos y no ensucia `Program Files`).
-pub fn install_dir() -> PathBuf {
+pub fn default_install_dir() -> PathBuf {
     match std::env::var_os("LOCALAPPDATA") {
         Some(p) => PathBuf::from(p).join("Programs").join("RustCopy"),
         None => crate::util::data_dir().join("app"),
     }
 }
 
+fn install_dir_file() -> PathBuf {
+    crate::util::data_dir().join("install-path.txt")
+}
+
+/// Devuelve la última ubicación elegida, o la ubicación estándar en la primera instalación.
+pub fn install_dir() -> PathBuf {
+    std::fs::read_to_string(install_dir_file())
+        .ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(default_install_dir)
+}
+
+pub fn executable_in(dir: &Path) -> PathBuf {
+    dir.join(exe_name())
+}
+
 pub fn installed_exe() -> PathBuf {
-    install_dir().join(exe_name())
+    executable_in(&install_dir())
+}
+
+fn remember_install_dir(dir: &Path) -> std::io::Result<()> {
+    let file = install_dir_file();
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(file, dir.display().to_string())
 }
 
 fn exe_name() -> &'static str {
@@ -148,6 +173,32 @@ impl NoWindow for Command {
     }
 }
 
+/// Selector nativo de carpetas para que el usuario pueda escoger dónde instalar.
+pub fn browse_install_dir(initial: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Selecciona la carpeta de instalación de RustCopy'; $d.SelectedPath='{}'; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){{[Console]::WriteLine($d.SelectedPath)}}",
+            ps(initial)
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .creation_flags_no_window()
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!chosen.is_empty()).then(|| PathBuf::from(chosen))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = initial;
+        None
+    }
+}
+
 fn hkcu_key(key: &str) -> String {
     if key.starts_with("HKCU\\") || key.starts_with("HKEY_CURRENT_USER\\") {
         key.to_string()
@@ -261,11 +312,30 @@ fn userprofile() -> PathBuf {
 
 // ---------------------------------------------------------------- instalar / desinstalar
 
-/// Instala desde `from` (el ejecutable que está corriendo o el que trae el instalador).
+/// Instala en la ubicación elegida. `install` conserva el comportamiento por defecto para las
+/// llamadas desde la propia aplicación; el instalador puede usar `install_to`.
 pub fn install(from: &Path, lang: Lang) -> Report {
+    install_to(from, lang, &install_dir(), true)
+}
+
+pub fn install_to(from: &Path, lang: Lang, dir: &Path, create_desktop: bool) -> Report {
+    install_to_with_progress(from, lang, dir, create_desktop, |_, _, _| {})
+}
+
+pub fn install_to_with_progress<F>(
+    from: &Path,
+    lang: Lang,
+    dir: &Path,
+    create_desktop: bool,
+    mut progress: F,
+) -> Report
+where
+    F: FnMut(usize, usize, &str),
+{
+    let total = 11;
+    let mut done = 0;
     let mut rep = Report::default();
-    let dir = install_dir();
-    let exe = installed_exe();
+    let exe = executable_in(dir);
 
     // 1. El programa.
     if let Some(parent) = exe.parent() {
@@ -286,6 +356,12 @@ pub fn install(from: &Path, lang: Lang) -> Report {
             }
         }
     }
+    if let Err(e) = remember_install_dir(dir) {
+        rep.bad("guardar la ubicación de instalación", e);
+        return rep;
+    }
+    done += 1;
+    progress(done, total, "Programa preparado");
 
     // 2. Menú contextual.
     for v in verbs(&exe) {
@@ -301,6 +377,8 @@ pub fn install(from: &Path, lang: Lang) -> Report {
             }
             Err(e) => rep.bad(format!("menu: {label}"), e),
         }
+        done += 1;
+        progress(done, total, label);
     }
 
     // 3. Accesos directos: menú Inicio, Enviar a (sirve para varios archivos a la vez) y escritorio.
@@ -309,16 +387,31 @@ pub fn install(from: &Path, lang: Lang) -> Report {
         Ok(()) => rep.ok("acceso en el menu Inicio"),
         Err(e) => rep.bad("acceso en el menu Inicio", e),
     }
+    done += 1;
+    progress(done, total, "Menú Inicio");
     let sendto = appdata().join(r"Microsoft\Windows\SendTo\RustCopy.lnk");
     match shortcut(&sendto, &exe, "", lang) {
         Ok(()) => rep.ok("acceso en Enviar a"),
         Err(e) => rep.bad("acceso en Enviar a", e),
     }
+    done += 1;
+    progress(done, total, "Enviar a");
     let desktop = userprofile().join("Desktop").join("RustCopy.lnk");
-    match shortcut(&desktop, &exe, "", lang) {
-        Ok(()) => rep.ok("acceso en el escritorio"),
-        Err(e) => rep.bad("acceso en el escritorio", e),
+    if create_desktop {
+        match shortcut(&desktop, &exe, "", lang) {
+            Ok(()) => rep.ok("acceso en el escritorio"),
+            Err(e) => rep.bad("acceso en el escritorio", e),
+        }
+    } else if desktop.exists() {
+        match std::fs::remove_file(&desktop) {
+            Ok(()) => rep.ok("acceso de escritorio desactivado"),
+            Err(e) => rep.bad("quitar acceso de escritorio", e),
+        }
+    } else {
+        rep.ok("acceso de escritorio desactivado");
     }
+    done += 1;
+    progress(done, total, "Acceso de escritorio");
 
     // 4. Entrada en Aplicaciones (Configuracion > Aplicaciones) para poder desinstalar.
     let uninst_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\RustCopy";
@@ -339,6 +432,8 @@ pub fn install(from: &Path, lang: Lang) -> Report {
         Ok(()) => rep.ok("entrada en Aplicaciones"),
         Err(e) => rep.bad("entrada en Aplicaciones", e),
     }
+    done += 1;
+    progress(done, total, "Aplicaciones");
 
     rep
 }

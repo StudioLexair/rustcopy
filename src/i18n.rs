@@ -157,6 +157,32 @@ texts! {
         "Desinstalar",
         "Disinstalla",
         "Kaldir"];
+    InstallLocation = [
+        "Ubicacion de instalacion",
+        "Installation location",
+        "Installationsort",
+        "Emplacement d'installation",
+        "Local de instalacao",
+        "Percorso di installazione",
+        "Kurulum konumu"];
+    Browse = ["Examinar", "Browse", "Durchsuchen", "Parcourir", "Procurar", "Sfoglia", "Gozat"];
+    CreateDesktop = [
+        "Crear acceso directo en el escritorio",
+        "Create a desktop shortcut",
+        "Desktop-Verknuepfung erstellen",
+        "Creer un raccourci sur le bureau",
+        "Criar atalho no ambiente de trabalho",
+        "Crea collegamento sul desktop",
+        "Masaustu kisayolu olustur"];
+    InstallProgress = [
+        "Instalando RustCopy...",
+        "Installing RustCopy...",
+        "RustCopy wird installiert...",
+        "Installation de RustCopy...",
+        "Instalando RustCopy...",
+        "Installazione di RustCopy...",
+        "RustCopy yukleniyor..."];
+    Installed = ["Instalado", "Installed", "Installiert", "Installé", "Instalado", "Installato", "Kuruldu"];
     InstallDone = [
         "Instalado: menu contextual, Enviar a y accesos directos",
         "Installed: context menu, Send to and shortcuts",

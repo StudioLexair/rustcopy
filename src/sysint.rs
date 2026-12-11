@@ -172,7 +172,7 @@ struct Verb {
 fn verbs(exe: &Path) -> Vec<Verb> {
     let e = exe.display().to_string();
     let cmd = |tail: &str| format!("\"{e}\" {tail}");
-    let mut v = Vec::new();
+    let mut v = Vec::with_capacity(6);
 
     // Archivos sueltos: «Copiar con RustCopy».
     v.push(Verb {
@@ -221,7 +221,7 @@ fn shortcut(lnk: &Path, target: &Path, arguments: &str, lang: Lang) -> Result<()
          $s.IconLocation='{},0';$s.Description='{}';$s.Save()",
         ps(lnk),
         ps(target),
-        ps(&Path::new(arguments)),
+        ps(Path::new(arguments)),
         ps(target.parent().unwrap_or(Path::new("."))),
         ps(target),
         Key::AppName.text(lang),
@@ -235,11 +235,11 @@ fn ps(p: impl AsRef<Path>) -> String {
 }
 
 fn appdata() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| crate::util::data_dir())
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(crate::util::data_dir)
 }
 
 fn userprofile() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| crate::util::data_dir())
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(crate::util::data_dir)
 }
 
 // ---------------------------------------------------------------- instalar / desinstalar
@@ -274,9 +274,9 @@ pub fn install(from: &Path, lang: Lang) -> Report {
     for v in verbs(&exe) {
         let label = v.label.text(lang);
         let icon = exe.display().to_string();
-        match reg_add(&v.key, &[("", &label), ("Icon", &icon)]) {
+        match reg_add(&v.key, &[("", label), ("Icon", &icon)]) {
             Ok(()) => {
-                let cmdkey = format!(r"{}", format!("HKCU\\{}\\command", v.key));
+                let cmdkey = format!("HKCU\\{}\\command", v.key);
                 match reg_add(&cmdkey, &[("", &v.args)]) {
                     Ok(()) => rep.ok(format!("menu: {label}")),
                     Err(e) => rep.bad(format!("menu: {label}"), e),

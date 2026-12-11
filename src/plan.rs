@@ -478,7 +478,7 @@ mod tests {
         std::fs::write(src.join("$RECYCLE.BIN").join("viejo.bin"), b"x").unwrap();
 
         let mut asker = Always(Act::Overwrite);
-        let job = build(&[src.clone()], &dst, Policy::Ask, &mut asker).unwrap();
+        let job = build(std::slice::from_ref(&src), &dst, Policy::Ask, &mut asker).unwrap();
         assert_eq!(job.pairs.len(), 1, "solo el bueno: {:?}", job.pairs.iter().map(|p| &p.dst).collect::<Vec<_>>());
         assert_eq!(job.total, 4);
         assert_eq!(job.skipped, 2, "pagefile.sys y $RECYCLE.BIN se omiten");

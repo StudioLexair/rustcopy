@@ -23,12 +23,12 @@ use rustcopy::{detect, engine, journal, plan, progress::Reporter, util, verify::
 
 // ---------------------------------------------------------------- palette
 
-const BG: Color32 = Color32::from_rgb(0x0B, 0x0E, 0x14);
-const PANEL: Color32 = Color32::from_rgb(0x11, 0x16, 0x20);
-const PANEL_HI: Color32 = Color32::from_rgb(0x17, 0x1E, 0x2B);
-const LINE: Color32 = Color32::from_rgb(0x23, 0x2C, 0x3D);
-const TEXT: Color32 = Color32::from_rgb(0xE7, 0xEC, 0xF5);
-const MUTED: Color32 = Color32::from_rgb(0x89, 0x94, 0xA8);
+const BG: Color32 = Color32::from_rgb(0x09, 0x0D, 0x14);
+const PANEL: Color32 = Color32::from_rgb(0x15, 0x1D, 0x29);
+const PANEL_HI: Color32 = Color32::from_rgb(0x20, 0x2B, 0x3A);
+const LINE: Color32 = Color32::from_rgb(0x34, 0x44, 0x5A);
+const TEXT: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xFC);
+const MUTED: Color32 = Color32::from_rgb(0xA8, 0xB4, 0xC7);
 const ACCENT: Color32 = Color32::from_rgb(0xFF, 0x5C, 0x38);
 const ACCENT_SOFT: Color32 = Color32::from_rgb(0x3A, 0x1C, 0x16);
 const OK: Color32 = Color32::from_rgb(0x35, 0xC0, 0x8A);
@@ -67,6 +67,7 @@ enum ExplorerAction {
     Open(PathBuf),
     CopyPath(PathBuf),
     Favorite(PathBuf),
+    Rename(PathBuf),
 }
 
 // ---------------------------------------------------------------- main
@@ -121,10 +122,19 @@ fn style(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = Color32::from_rgb(0x0E, 0x12, 0x1A);
+    visuals.extreme_bg_color = Color32::from_rgb(0x10, 0x16, 0x21);
     visuals.faint_bg_color = PANEL_HI;
     visuals.override_text_color = Some(TEXT);
+    visuals.widgets.noninteractive.bg_fill = PANEL;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    visuals.widgets.inactive.weak_bg_fill = PANEL_HI;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x2B, 0x3A, 0x4E);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, MUTED);
+    visuals.widgets.active.weak_bg_fill = ACCENT_SOFT;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+    visuals.widgets.open.weak_bg_fill = Color32::from_rgb(0x2B, 0x3A, 0x4E);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, ACCENT);
     visuals.widgets.inactive.rounding = Rounding::same(8.0);
     visuals.widgets.hovered.rounding = Rounding::same(8.0);
     visuals.widgets.active.rounding = Rounding::same(8.0);
@@ -172,6 +182,8 @@ struct App {
     explorer_favorites: Vec<PathBuf>,
     explorer_preview: Option<PathBuf>,
     explorer_preview_image: Option<(PathBuf, egui::TextureHandle)>,
+    rename_target: Option<PathBuf>,
+    rename_text: String,
     picker: Option<Picker>,
     rusty: Option<PathBuf>,
     updating: bool,
@@ -242,6 +254,8 @@ impl App {
             explorer_favorites: read_explorer_favorites(),
             explorer_preview: None,
             explorer_preview_image: None,
+            rename_target: None,
+            rename_text: String::new(),
             picker: None,
             rusty: detect::rustyfiles(),
             updating: false,
@@ -632,6 +646,54 @@ impl App {
         let _ = std::fs::write(file, body);
     }
 
+    fn apply_explorer_rename(&mut self) {
+        let Some(old_path) = self.rename_target.clone() else { return };
+        let name = self.rename_text.trim();
+        let name_path = Path::new(name);
+        let has_windows_invalid_char = name.chars().any(|ch| {
+            ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        });
+        let is_reserved_windows_name = name
+            .split('.')
+            .next()
+            .map(|stem| {
+                let stem = stem.to_ascii_uppercase();
+                matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                    || (stem.len() == 4
+                        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                        && stem.as_bytes()[3].is_ascii_digit()
+                        && stem.as_bytes()[3] != b'0')
+            })
+            .unwrap_or(false);
+        if name.is_empty()
+            || name_path.components().count() != 1
+            || name == "."
+            || name == ".."
+            || name.ends_with(' ')
+            || name.ends_with('.')
+            || has_windows_invalid_char
+            || is_reserved_windows_name
+        {
+            self.explorer_error = Some("Escribe un nombre válido para Windows, sin rutas ni caracteres reservados.".into());
+            return;
+        }
+        let Some(parent) = old_path.parent() else { return };
+        let new_path = parent.join(name);
+        if new_path.exists() {
+            self.explorer_error = Some(format!("Ya existe: {}", new_path.display()));
+            return;
+        }
+        match std::fs::rename(&old_path, &new_path) {
+            Ok(()) => {
+                self.rename_target = None;
+                self.rename_text.clear();
+                self.explorer_error = None;
+                self.refresh_explorer();
+            }
+            Err(error) => self.explorer_error = Some(format!("{}: {error}", old_path.display())),
+        }
+    }
+
     fn explorer_panel(&mut self, ui: &mut egui::Ui) {
         let new_folder_hint = self.t(i18n::Key::NewFolder).to_string();
         let add_action_label = self.t(i18n::Key::AddSelection).to_string();
@@ -639,6 +701,7 @@ impl App {
         let open_action_label = self.t(i18n::Key::OpenItem).to_string();
         let copy_path_label = self.t(i18n::Key::CopyPath).to_string();
         let favorite_action_label = self.t(i18n::Key::AddFavorite).to_string();
+        let rename_action_label = self.t(i18n::Key::Rename).to_string();
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.add_enabled(!self.explorer_back.is_empty(), egui::Button::new(self.t(i18n::Key::Back))).clicked() {
@@ -771,6 +834,24 @@ impl App {
                     ExplorerSort::Modified => b.modified.cmp(&a.modified),
                 })
             });
+            if !ui.ctx().wants_keyboard_input() {
+                let (select_all, go_back, go_forward, enter) = ui.input(|i| (
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::A),
+                    i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft),
+                    i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight),
+                    i.key_pressed(egui::Key::Enter),
+                ));
+                if select_all {
+                    self.explorer_selected = rows.iter().map(|entry| entry.path.clone()).collect();
+                }
+                if go_back { self.explorer_back(); }
+                if go_forward { self.explorer_forward(); }
+                if enter && self.explorer_selected.len() == 1 {
+                    if let Some(path) = self.explorer_selected.iter().next().cloned() {
+                        if path.is_dir() { self.navigate_explorer(Some(path)); } else { open_default(&path); }
+                    }
+                }
+            }
             let mut open_path = None;
             let mut clicked_path = None;
             let mut ctrl_click = false;
@@ -845,6 +926,10 @@ impl App {
                             context_action = Some(ExplorerAction::Favorite(entry.path.clone()));
                             ui.close_menu();
                         }
+                        if ui.button(&rename_action_label).clicked() {
+                            context_action = Some(ExplorerAction::Rename(entry.path.clone()));
+                            ui.close_menu();
+                        }
                     });
                 }
             });
@@ -886,6 +971,10 @@ impl App {
                         ui.output_mut(|o| o.copied_text = path.display().to_string());
                     }
                     ExplorerAction::Favorite(path) => self.toggle_explorer_favorite(path),
+                    ExplorerAction::Rename(path) => {
+                        self.rename_text = file_name(&path);
+                        self.rename_target = Some(path);
+                    }
                 }
             }
 
@@ -941,6 +1030,31 @@ impl App {
                 }
             });
         });
+
+        if let Some(target) = self.rename_target.clone() {
+            let title = self.t(i18n::Key::Rename).to_string();
+            let apply_label = self.t(i18n::Key::Apply).to_string();
+            let cancel_label = self.t(i18n::Key::Cancel).to_string();
+            let location = target.display().to_string();
+            let ctx = ui.ctx().clone();
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label(RichText::new(location).size(11.0).color(MUTED));
+                    ui.add(egui::TextEdit::singleline(&mut self.rename_text).desired_width(320.0));
+                    ui.horizontal(|ui| {
+                        if ui.button(&apply_label).clicked() {
+                            self.apply_explorer_rename();
+                        }
+                        if ui.button(&cancel_label).clicked() {
+                            self.rename_target = None;
+                            self.rename_text.clear();
+                        }
+                    });
+                });
+        }
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {

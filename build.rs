@@ -9,6 +9,13 @@ use std::{env, fs};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // RustCopy debe poder realizar operaciones de copia en ubicaciones protegidas.
+        // Windows mostrará el diálogo UAC al iniciar tanto la aplicación como el instalador.
+        for bin in ["rustcopy-gui", "rustcopy-setup"] {
+            println!("cargo:rustc-link-arg-bin={bin}=/MANIFESTUAC:level='requireAdministrator' uiAccess='false'");
+        }
+    }
     println!("cargo:rerun-if-changed=assets/RustCopy.exe");
     println!("cargo:rerun-if-env-changed=RUSTCOPY_PAYLOAD");
 

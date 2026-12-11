@@ -15,11 +15,11 @@ use eframe::egui::{self, Align2, Color32, FontId, Margin, RichText, Rounding, St
 use rustcopy::i18n::{Key, Lang};
 use rustcopy::sysint;
 
-const BG: Color32 = Color32::from_rgb(0x0B, 0x0E, 0x14);
-const PANEL: Color32 = Color32::from_rgb(0x11, 0x16, 0x20);
-const LINE: Color32 = Color32::from_rgb(0x23, 0x2C, 0x3D);
-const TEXT: Color32 = Color32::from_rgb(0xE7, 0xEC, 0xF5);
-const MUTED: Color32 = Color32::from_rgb(0x89, 0x94, 0xA8);
+const BG: Color32 = Color32::from_rgb(0x09, 0x0D, 0x14);
+const PANEL: Color32 = Color32::from_rgb(0x15, 0x1D, 0x29);
+const LINE: Color32 = Color32::from_rgb(0x34, 0x44, 0x5A);
+const TEXT: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xFC);
+const MUTED: Color32 = Color32::from_rgb(0xA8, 0xB4, 0xC7);
 const ACCENT: Color32 = Color32::from_rgb(0xFF, 0x5C, 0x38);
 const OK: Color32 = Color32::from_rgb(0x35, 0xC0, 0x8A);
 const ERR: Color32 = Color32::from_rgb(0xF2, 0x55, 0x5A);
@@ -74,9 +74,15 @@ fn style(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = Color32::from_rgb(0x0E, 0x12, 0x1A);
+    visuals.extreme_bg_color = Color32::from_rgb(0x10, 0x16, 0x21);
+    visuals.faint_bg_color = Color32::from_rgb(0x20, 0x2B, 0x3A);
     visuals.override_text_color = Some(TEXT);
+    visuals.widgets.noninteractive.bg_fill = PANEL;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x20, 0x2B, 0x3A);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x2B, 0x3A, 0x4E);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, MUTED);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT);
@@ -96,6 +102,7 @@ struct Setup {
     log: Vec<(bool, String)>,
     running: bool,
     installed: bool,
+    show_completion: bool,
     install_path: String,
     create_desktop: bool,
     progress: f32,
@@ -112,6 +119,7 @@ impl Setup {
             log: Vec::new(),
             running: false,
             installed: sysint::is_installed(),
+            show_completion: false,
             install_path: sysint::install_dir().display().to_string(),
             create_desktop: true,
             progress: 0.0,
@@ -186,6 +194,7 @@ impl Setup {
                     self.progress = if self.installed { 1.0 } else { self.progress };
                     if self.installed {
                         self.say(true, self.t(Key::InstallDone).to_string());
+                        self.show_completion = true;
                     }
                 }
                 InstallerEvent::Finished(Err(error)) => {
@@ -344,11 +353,57 @@ impl eframe::App for Setup {
                         .on_hover_text("Visitar el sitio de Studio Lexair");
                 });
             });
+
+        if self.show_completion {
+            egui::Window::new(self.t(Key::SetupCompleteTitle))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_min_width(350.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), egui::Sense::hover());
+                        draw_donation_heart(ui.painter(), rect);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(self.t(Key::SetupCompleteTitle)).size(18.0).strong().color(TEXT));
+                            ui.label(RichText::new(self.t(Key::SetupCompleteBody)).size(12.0).color(MUTED));
+                        });
+                    });
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(self.t(Key::SetupAdminNotice)).size(12.0).color(TEXT));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(self.t(Key::SetupDonationPrompt)).size(12.0).color(MUTED));
+                    ui.horizontal(|ui| {
+                        ui.hyperlink_to(self.t(Key::SupportStudio), "https://studiolexair.ddns.net");
+                        if outline_button(ui, self.t(Key::Done)).clicked() {
+                            self.show_completion = false;
+                        }
+                    });
+                });
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.043, 0.055, 0.078, 1.0]
     }
+}
+
+fn draw_donation_heart(painter: &egui::Painter, rect: egui::Rect) {
+    let color = ACCENT;
+    let radius = rect.width() * 0.22;
+    let left = egui::pos2(rect.center().x - radius * 0.78, rect.top() + radius * 1.05);
+    let right = egui::pos2(rect.center().x + radius * 0.78, rect.top() + radius * 1.05);
+    painter.circle_filled(left, radius, color);
+    painter.circle_filled(right, radius, color);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(rect.left() + rect.width() * 0.08, rect.top() + radius * 1.1),
+            egui::pos2(rect.right() - rect.width() * 0.08, rect.top() + radius * 1.1),
+            egui::pos2(rect.center().x, rect.bottom() - rect.height() * 0.06),
+        ],
+        color,
+        Stroke::NONE,
+    ));
 }
 
 fn big_button(ui: &mut egui::Ui, text: &str, accent: bool) -> egui::Response {

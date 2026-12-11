@@ -535,7 +535,7 @@ impl App {
     fn sources_panel(&mut self, ui: &mut egui::Ui) {
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(self.t(i18n::Key::Sources)).size(15.0).strong());
+                ui.label(RichText::new(self.t(i18n::Key::Sources)).size(15.0).strong().color(TEXT));
                 ui.label(
                     RichText::new(format!("{} · {}", self.sources.len(), util::human(self.size_of())))
                         .size(11.5)
@@ -584,7 +584,7 @@ impl App {
 
     fn dest_panel(&mut self, ui: &mut egui::Ui) {
         card(ui, |ui| {
-            ui.label(RichText::new(self.t(i18n::Key::Destination)).size(15.0).strong());
+            ui.label(RichText::new(self.t(i18n::Key::Destination)).size(15.0).strong().color(TEXT));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 108.0;

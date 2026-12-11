@@ -186,6 +186,14 @@ impl Feed {
 
     /// Bytes per second so far; 0 until something has moved.
     pub fn speed(&self) -> f64 {
+        // Freeze the final average when the job ends; otherwise the denominator keeps
+        // growing while the completed window remains open and the displayed rate falls.
+        if let Some(end) = self.end() {
+            if end.seconds < 0.05 {
+                return 0.0;
+            }
+            return end.bytes as f64 / end.seconds;
+        }
         let secs = self.elapsed();
         if secs < 0.05 {
             return 0.0;
@@ -234,6 +242,7 @@ mod tests {
         f.finish(End { copied: 2, failed: 0, skipped: 0, bytes: 1000, seconds: 1.0, cancelled: false });
         assert_eq!(f.phase(), Phase::Done);
         assert_eq!(f.end().unwrap().copied, 2);
+        assert_eq!(f.speed(), 1000.0);
     }
 
     #[test]

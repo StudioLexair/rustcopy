@@ -148,22 +148,34 @@ impl NoWindow for Command {
     }
 }
 
+fn hkcu_key(key: &str) -> String {
+    if key.starts_with("HKCU\\") || key.starts_with("HKEY_CURRENT_USER\\") {
+        key.to_string()
+    } else {
+        format!(r"HKCU\{key}")
+    }
+}
+
 fn reg_add(key: &str, values: &[(&str, &str)]) -> Result<(), String> {
-    let mut args: Vec<String> = vec!["add".into(), key.into(), "/f".into()];
+    let key = hkcu_key(key);
+    // `reg add` acepta un solo valor por invocación. Pasar varios /v o /ve en el
+    // mismo comando hace que Windows interprete mal la clave o los argumentos.
     for (name, data) in values {
-        // El valor por defecto de una clave se escribe con /ve; con /v "" reg.exe no hace nada
-        // (y entonces el menú contextual saldría sin nombre y sin comando).
+        let mut args: Vec<String> = vec!["add".into(), key.clone(), "/f".into()];
+        // El valor por defecto requiere /ve; /v "" no establece el nombre visible.
         if name.is_empty() {
             args.extend(["/ve".into(), "/t".into(), "REG_SZ".into(), "/d".into(), (*data).into()]);
         } else {
             args.extend(["/v".into(), (*name).into(), "/t".into(), "REG_SZ".into(), "/d".into(), (*data).into()]);
         }
+        run("reg", &args)?;
     }
-    run("reg", &args)
+    Ok(())
 }
 
 fn reg_del(key: &str) {
-    let _ = run("reg", &["delete".into(), key.into(), "/f".into()]);
+    let key = hkcu_key(key);
+    let _ = run("reg", &["delete".into(), key, "/f".into()]);
 }
 
 // ---------------------------------------------------------------- verbos del menú contextual
@@ -381,6 +393,12 @@ pub fn remove_self_later() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_paths_are_hive_qualified_once() {
+        assert_eq!(hkcu_key(r"Software\Classes\Directory\shell"), r"HKCU\Software\Classes\Directory\shell");
+        assert_eq!(hkcu_key(r"HKCU\Software\Classes\Directory"), r"HKCU\Software\Classes\Directory");
+    }
 
     #[test]
     fn queue_keeps_order_and_drops_repeats() {

@@ -88,6 +88,7 @@ impl Setup {
                 Ok(()) => {
                     self.say(true, format!("programa escrito en {}", exe.display()));
                     let rep = sysint::install(&exe, self.lang);
+                    let install_ok = rep.failures() == 0;
                     for (ok, line) in rep.lines() {
                         self.say(ok, line);
                     }
@@ -96,7 +97,7 @@ impl Setup {
                         use std::os::unix::fs::PermissionsExt;
                         let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
                     }
-                    self.installed = sysint::is_installed();
+                    self.installed = install_ok && sysint::is_installed();
                 }
                 Err(e) => self.say(false, format!("escribir {}: {e}", exe.display())),
             }

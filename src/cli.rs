@@ -29,6 +29,8 @@ OPCIONES
   --limit <TAM>          limite de velocidad global, p. ej. 20M (0 = sin limite)
   --journal-dir <CARPETA> donde se guardan los diarios (por defecto: datos de usuario)
   --no-journal           no escribe diario: un corte no se puede reanudar
+  --include-system       copia tambien archivos del sistema (pagefile.sys, $RECYCLE.BIN...).
+                         Por defecto se omiten: Windows los tiene abiertos y solo dan errores
   --progress <M>         plain (por defecto), json, none
   --results <FICHERO>    escribe una linea por fichero (ok o fallo) en texto escapado,
                          para que otro programa lea el resultado sin analizar JSON
@@ -88,6 +90,8 @@ pub struct Args {
     pub progress: ProgressMode,
     pub results: Option<PathBuf>,
     pub dry_run: bool,
+    /// Copiar también los archivos del sistema (pagefile.sys, $RECYCLE.BIN...). Por defecto no.
+    pub include_system: bool,
     pub quiet: bool,
     pub verbose: bool,
 }
@@ -110,6 +114,7 @@ impl Default for Args {
             progress: ProgressMode::Plain,
             results: None,
             dry_run: false,
+            include_system: false,
             quiet: false,
             verbose: false,
         }
@@ -194,6 +199,7 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Parsed, String> 
             }
             "--results" => args.results = Some(PathBuf::from(take(&mut it, "--results")?)),
             "--dry-run" | "-n" => args.dry_run = true,
+            "--include-system" => args.include_system = true,
             "-q" | "--quiet" => args.quiet = true,
             "-v" | "--verbose" => args.verbose = true,
             other if other.starts_with('-') => return Err(format!("opcion desconocida: {other}")),

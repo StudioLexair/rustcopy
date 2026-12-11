@@ -124,6 +124,63 @@ macro_rules! texts {
 
 texts! {
     AppName = ["RustCopy", "RustCopy", "RustCopy", "RustCopy", "RustCopy", "RustCopy", "RustCopy"];
+    // Instalacion y menu contextual del Explorador (texto que se escribe en el registro).
+    MenuCopy = [
+        "Copiar con RustCopy",
+        "Copy with RustCopy",
+        "Mit RustCopy kopieren",
+        "Copier avec RustCopy",
+        "Copiar com RustCopy",
+        "Copia con RustCopy",
+        "RustCopy ile kopyala"];
+    MenuPaste = [
+        "Pegar con RustCopy",
+        "Paste with RustCopy",
+        "Mit RustCopy einfuegen",
+        "Coller avec RustCopy",
+        "Colar com RustCopy",
+        "Incolla con RustCopy",
+        "RustCopy ile yapistir"];
+    Install = [
+        "Instalar en el sistema",
+        "Install on the system",
+        "Im System installieren",
+        "Installer sur le systeme",
+        "Instalar no sistema",
+        "Installa nel sistema",
+        "Sisteme kur"];
+    Uninstall = [
+        "Desinstalar",
+        "Uninstall",
+        "Deinstallieren",
+        "Desinstaller",
+        "Desinstalar",
+        "Disinstalla",
+        "Kaldir"];
+    InstallDone = [
+        "Instalado: menu contextual, Enviar a y accesos directos",
+        "Installed: context menu, Send to and shortcuts",
+        "Installiert: Kontextmenue, Senden an und Verknuepfungen",
+        "Installe : menu contextuel, Envoyer vers et raccourcis",
+        "Instalado: menu de contexto, Enviar para e atalhos",
+        "Installato: menu contestuale, Invia a e collegamenti",
+        "Kuruldu: sag tik menusu, Gonder ve kisayollar"];
+    UninstallDone = [
+        "Desinstalado. La carpeta se borra al cerrar",
+        "Uninstalled. The folder is removed when this closes",
+        "Deinstalliert. Der Ordner wird beim Schliessen geloescht",
+        "Desinstalle. Le dossier est supprime a la fermeture",
+        "Desinstalado. A pasta e apagada ao fechar",
+        "Disinstallato. La cartella viene rimossa alla chiusura",
+        "Kaldirildi. Klasor kapaninca silinir"];
+    Queued = [
+        "en la cola",
+        "queued",
+        "in der Warteschlange",
+        "en attente",
+        "na fila",
+        "in coda",
+        "kuyrukta"];
     Tagline = [
         "Copiar y mover sin esperas",
         "Copy and move without waiting",

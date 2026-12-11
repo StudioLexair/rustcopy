@@ -44,6 +44,32 @@ enum Mode {
 
 fn main() -> eframe::Result<()> {
     let lang = Lang::detect();
+
+    // Antes de abrir la ventana: lo que se hace desde el menú contextual del Explorador.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|a| a == "--uninstall") {
+        let _ = rustcopy::sysint::uninstall();
+        rustcopy::sysint::remove_self_later();
+        return Ok(());
+    }
+    if argv.iter().any(|a| a == "--install") {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = rustcopy::sysint::install(&exe, lang);
+        }
+        return Ok(());
+    }
+    if let Some(at) = argv.iter().position(|a| a == "--copy") {
+        // «Copiar con RustCopy»: apunta lo elegido y se va sin molestar. Explorer llama una vez
+        // por archivo seleccionado; queue_append los junta todos mientras lleguen seguidos.
+        let paths: Vec<PathBuf> = argv[at + 1..]
+            .iter()
+            .filter(|a| !a.starts_with("--"))
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .collect();
+        let _ = rustcopy::sysint::queue_append(&paths);
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 780.0])
@@ -109,6 +135,10 @@ struct App {
     update_rx: Option<std::sync::mpsc::Receiver<Result<rustcopy::update::Update, String>>>,
     /// `--go`: arranca sola en cuanto hay origen y destino.
     autostart: bool,
+    /// `--include-system`: copiar también pagefile.sys, $RECYCLE.BIN y compañía.
+    include_system: bool,
+    /// Lo último que dijo instalar/desinstalar, para la barra de abajo.
+    sys_msg: Option<(bool, String)>,
 }
 
 struct Picker {
@@ -150,6 +180,8 @@ impl App {
             update_msg: None,
             update_rx: None,
             autostart: false,
+            include_system: false,
+            sys_msg: None,
         };
         // Files dragged onto the exe in Explorer arrive as arguments. Tambien se puede
         // decir el destino y que empiece solo:
@@ -184,6 +216,14 @@ impl App {
                     }
                 }
                 "--go" | "-g" => app.autostart = true,
+                "--include-system" => app.include_system = true,
+                "--paste" | "-p" => {
+                    // «Pegar con RustCopy»: lo que se copió antes + esta carpeta como destino.
+                    if let Some(dir) = it.next() {
+                        app.dest = dir;
+                    }
+                    app.sources = rustcopy::sysint::queue_read();
+                }
                 _ => {
                     let p = PathBuf::from(&arg);
                     if p.exists() && !app.sources.contains(&p) {
@@ -192,7 +232,50 @@ impl App {
                 }
             }
         }
+        // Si había algo copiado con el menú contextual, aparece ya en la lista.
+        if app.sources.is_empty() {
+            let queued = rustcopy::sysint::queue_read();
+            if !queued.is_empty() {
+                app.sources = queued;
+            }
+        }
         app
+    }
+
+    /// Instalar (o quitar) el menú contextual y los accesos directos, desde la propia ventana.
+    /// Es lo mismo que hace `RustCopy-Setup.exe`, sin tener que bajar el instalador si ya está
+    /// el programa en la mano.
+    fn install_button(&mut self, ui: &mut egui::Ui) {
+        let installed = rustcopy::sysint::is_installed();
+        let (label, icon, tint) = if installed {
+            (self.t(i18n::Key::Uninstall), Icon::Trash, MUTED)
+        } else {
+            (self.t(i18n::Key::Install), Icon::Download, ACCENT)
+        };
+        if ghost_button(ui, "install", label, icon, tint).clicked() {
+            let rep = if installed {
+                let r = rustcopy::sysint::uninstall();
+                rustcopy::sysint::remove_self_later();
+                r
+            } else {
+                match std::env::current_exe() {
+                    Ok(exe) => rustcopy::sysint::install(&exe, self.lang),
+                    Err(e) => {
+                        self.sys_msg = Some((false, format!("{e}")));
+                        return;
+                    }
+                }
+            };
+            let bad = rep.failures();
+            let msg = if installed {
+                self.t(i18n::Key::UninstallDone).to_string()
+            } else if bad == 0 {
+                self.t(i18n::Key::InstallDone).to_string()
+            } else {
+                format!("{}: {bad}", self.t(i18n::Key::Install))
+            };
+            self.sys_msg = Some((bad == 0, msg));
+        }
     }
 
     fn t(&self, key: i18n::Key) -> &'static str {
@@ -224,10 +307,13 @@ impl App {
         let limit = self.limit_bps;
         let move_mode = mode == Mode::Move;
         let journal_on = self.journal_on;
+        let include_system = self.include_system;
+        // Ya está en marcha: la cola del menú contextual deja de hacer falta.
+        rustcopy::sysint::queue_clear();
 
         std::thread::spawn(move || {
             let mut asker = plan::ConsoleAsker::new();
-            let job = match plan::build(&sources, &dest, policy, &mut asker) {
+            let job = match plan::build_with(&sources, &dest, policy, &mut asker, include_system) {
                 Ok(j) => j,
                 Err(e) => {
                     feed.set_message(e);
@@ -407,6 +493,10 @@ impl App {
                             }
                         }
                     });
+                self.install_button(ui);
+                if let Some((ok, msg)) = &self.sys_msg {
+                    ui.label(RichText::new(msg).size(11.5).color(if *ok { OK } else { ERR }));
+                }
 
                 if ghost_button(ui, "upd", self.t(i18n::Key::CheckUpdates), Icon::Download, MUTED).clicked() {
                     self.updating = true;
@@ -753,7 +843,10 @@ impl App {
                                             .color(TEXT),
                                     );
                                     if let Some(detail) = &row.detail {
-                                        ui.label(RichText::new(detail).size(11.0).color(ERR));
+                                        let short = shorten(detail, 78);
+                                        let color = if row.status == Status::Failed { ERR } else { WARN };
+                                        ui.add(egui::Label::new(RichText::new(short).size(11.0).color(color)))
+                                            .on_hover_text(detail);
                                     }
                                 });
                             }
@@ -1451,6 +1544,16 @@ fn short(s: &str, max: usize) -> String {
     }
     let keep: String = s.chars().take(max.saturating_sub(1)).collect();
     format!("{keep}...")
+}
+
+/// Recorta un texto largo por el final, para que una fila del detalle no se salga del panel.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 fn short_name(p: &Path, max: usize) -> String {

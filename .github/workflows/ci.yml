@@ -30,8 +30,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy (motor y línea de comandos)
         run: cargo clippy --all-targets -- -D warnings
-      - name: clippy (ventana)
-        run: cargo clippy --bin rustcopy-gui --features gui -- -D warnings
+      - name: clippy (ventana e instalador)
+        run: cargo clippy --bin rustcopy-gui --bin rustcopy-setup --features gui -- -D warnings
       - name: pruebas
         run: cargo test --all
 
@@ -55,6 +55,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/rustcopy-gui.exe dist/RustCopy.exe
+          # El instalador lleva el programa dentro: se compila despues y lo recoge build.rs.
+          New-Item -ItemType Directory -Force -Path assets | Out-Null
+          Copy-Item target/release/rustcopy-gui.exe assets/RustCopy.exe
+          cargo build --release --bin rustcopy-setup --features gui
+          Copy-Item target/release/rustcopy-setup.exe dist/RustCopy-Setup.exe
           # En Windows no pueden convivir RustCopy.exe y rustcopy.exe: son el mismo archivo.
           # La consola se publica como rustcopy-cli.exe.
           Copy-Item target/release/rustcopy.exe dist/rustcopy-cli.exe
@@ -98,6 +103,7 @@ jobs:
           mkdir -p out
           cp dist/windows/RustCopy.exe out/
           cp dist/windows/rustcopy-cli.exe out/
+          cp dist/windows/RustCopy-Setup.exe out/
           cp dist/linux/rustcopy-linux-x64 out/
           chmod +x out/rustcopy-linux-x64
           ls -l out

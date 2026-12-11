@@ -25,6 +25,7 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 RULES = [
     ("rustcopy-linux", "linux", "x64", "cli"),
     ("rustcopy-cli", "windows", "x64", "cli"),
+    ("RustCopy-Setup", "windows", "x64", "setup"),
     ("rustcopy-arm", "windows", "arm64", "gui"),
     ("rustcopy", "windows", "x64", "cli"),
     ("RustCopy", "windows", "x64", "gui"),

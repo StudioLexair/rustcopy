@@ -203,7 +203,39 @@ fn decide(
 }
 
 /// Walks the sources and turns them into a plan. Nothing is written here.
+/// Nombres que Windows no deja copiar (o que no tienen sentido copiar): estan en uso por el
+/// sistema, o son papelera y puntos de restauracion. Se detectan por nombre, sin tocar el disco.
+pub fn is_system_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    if n.starts_with('$') {
+        // $RECYCLE.BIN, $WinREAgent, $Windows.~BT, $MFT...
+        return true;
+    }
+    matches!(
+        n.as_str(),
+        "pagefile.sys"
+            | "hiberfil.sys"
+            | "swapfile.sys"
+            | "system volume information"
+            | "config.msi"
+            | "recycler"
+    ) || n.starts_with("dumpstack")
+}
+
 pub fn build(sources: &[PathBuf], dest: &Path, policy: Policy, asker: &mut dyn Asker) -> Result<Job, String> {
+    build_with(sources, dest, policy, asker, false)
+}
+
+/// Igual que [`build`], pero deja elegir si se copian los archivos del sistema. Por defecto no:
+/// copiar `C:\` a pelo incluiria `pagefile.sys` (20 GB que Windows tiene abiertos) y el usuario
+/// acabaria viendo "terminado con fallos" sin haber hecho nada mal.
+pub fn build_with(
+    sources: &[PathBuf],
+    dest: &Path,
+    policy: Policy,
+    asker: &mut dyn Asker,
+    include_system: bool,
+) -> Result<Job, String> {
     let mut job = Job::default();
     let mut sticky: Option<Act> = None;
     let dest_abs = absolute(dest);
@@ -284,7 +316,16 @@ pub fn build(sources: &[PathBuf], dest: &Path, policy: Policy, asker: &mut dyn A
                 // Sorted, so two runs of --dry-run print the same thing.
                 entries.sort_by_key(|e| e.file_name());
                 for entry in entries {
-                    stack.push((entry.path(), d.join(entry.file_name())));
+                    let name = entry.file_name();
+                    if !include_system && is_system_name(&name.to_string_lossy()) {
+                        job.skipped += 1;
+                        job.notes.push(format!(
+                            "archivo del sistema, se omite: {}",
+                            entry.path().display()
+                        ));
+                        continue;
+                    }
+                    stack.push((entry.path(), d.join(name)));
                 }
             } else if m.is_file() {
                 let mut target = d.clone();
@@ -403,6 +444,49 @@ mod tests {
         assert_eq!(job.pairs[0].dst, dest.join("src/sub/b.txt"));
         assert!(job.dirs.iter().any(|p| p.ends_with("src/sub/empty")));
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn system_names_are_recognised() {
+        for name in [
+            "pagefile.sys",
+            "PAGEFILE.SYS",
+            "hiberfil.sys",
+            "swapfile.sys",
+            "DumpStack.log.tmp",
+            "$RECYCLE.BIN",
+            "$WinREAgent",
+            "System Volume Information",
+        ] {
+            assert!(is_system_name(name), "{name} deberia ser del sistema");
+        }
+        for name in ["fotos", "IMG_0001.jpg", "notas.txt", "proyecto.rs"] {
+            assert!(!is_system_name(name), "{name} no es del sistema");
+        }
+    }
+
+    #[test]
+    fn system_files_inside_a_tree_are_left_alone() {
+        let d = scratch("sysfiles");
+        let src = d.join("src");
+        let dst = d.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("bueno.txt"), b"hola").unwrap();
+        std::fs::write(src.join("pagefile.sys"), b"x".repeat(4096)).unwrap();
+        std::fs::create_dir_all(src.join("$RECYCLE.BIN")).unwrap();
+        std::fs::write(src.join("$RECYCLE.BIN").join("viejo.bin"), b"x").unwrap();
+
+        let mut asker = Always(Act::Overwrite);
+        let job = build(&[src.clone()], &dst, Policy::Ask, &mut asker).unwrap();
+        assert_eq!(job.pairs.len(), 1, "solo el bueno: {:?}", job.pairs.iter().map(|p| &p.dst).collect::<Vec<_>>());
+        assert_eq!(job.total, 4);
+        assert_eq!(job.skipped, 2, "pagefile.sys y $RECYCLE.BIN se omiten");
+
+        // Con --include-system si se copian.
+        let mut asker = Always(Act::Overwrite);
+        let job = build_with(&[src], &dst, Policy::Ask, &mut asker, true).unwrap();
+        assert_eq!(job.pairs.len(), 3);
     }
 
     #[test]

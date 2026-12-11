@@ -16,6 +16,13 @@ path = "src/lib.rs"
 name = "rustcopy"
 path = "src/bin/rustcopy.rs"
 
+# El instalador (ventana pequena) lleva dentro el RustCopy.exe de verdad: build.rs lo
+# empaqueta con include_bytes! y CI lo construye despues del programa.
+[[bin]]
+name = "rustcopy-setup"
+path = "src/bin/setup.rs"
+required-features = ["gui"]
+
 # El nombre del objetivo no puede ser "RustCopy": en Windows, RustCopy.exe y
 # rustcopy.exe serian el mismo archivo y uno pisaria al otro. Se compila como
 # rustcopy-gui y en la Release se publica con el nombre bonito, RustCopy.exe.

@@ -6,6 +6,7 @@ reanuda la copia** si se corta la luz.
 
 - **Web con las descargas:** https://rustcopy.pages.dev
 - **Descargar (Windows, sin instalador):** https://github.com/StudioLexair/rustcopy/releases/latest
+- **Se instala y aparece en el menú contextual**: «Copiar con RustCopy» / «Pegar con RustCopy».
 - **Motor sin dependencias**, MIT, sin telemetría.
 
 ![La ventana de RustCopy copiando](docs/ventana-a-medias.png)
@@ -14,11 +15,27 @@ reanuda la copia** si se corta la luz.
 
 | Archivo | Qué es | Para qué |
 |---|---|---|
+| `RustCopy-Setup.exe` | el instalador (lleva el programa dentro) | **empezar por aquí**: instala, añade el menú contextual y los accesos directos |
 | `RustCopy.exe` | la ventana (7 idiomas, detecta el idioma del sistema) | doble clic y a copiar |
 | `rustcopy-cli.exe` | la línea de comandos | scripts, y ser el motor de copia de rustyfiles |
 
 El `.exe` de Windows se compila con el runtime de C dentro (`+crt-static`), así que **no hace falta
 tener Rust ni Visual C++ instalado** para usarlo: se copia y se abre.
+
+## Instalar y usar desde el Explorador
+
+`RustCopy-Setup.exe` es un solo archivo, no pide administrador y no ensucia `Program Files`:
+instala en `%LOCALAPPDATA%\Programs\RustCopy` y escribe todo en tu usuario (`HKCU`).
+
+- **Menú contextual**: clic derecho sobre archivos o carpetas -> «Copiar con RustCopy»; clic derecho
+  sobre la carpeta de destino (o en su fondo) -> «Pegar con RustCopy». Aparece la ventana con lo
+  elegido y el destino puestos, y ahí eliges **Copiar** o **Mover**.
+- **Enviar a**: `Enviar a > RustCopy` (sirve para seleccionar varios a la vez).
+- **Accesos**: menú Inicio y escritorio. Y en Aplicaciones aparece RustCopy para desinstalarlo.
+- Desde la propia ventana también se puede: el botón **Instalar en el sistema** de la cabecera.
+
+La cola del menú contextual no toca el portapapeles de Windows: se guarda en
+`%LOCALAPPDATA%\rustcopy\queue.txt`, así «Pegar con RustCopy» no se mezcla con el pegar normal.
 
 ## La ventana
 
@@ -47,6 +64,11 @@ Una sola pantalla, sin menús escondidos:
 
 ## La línea de comandos
 
+Los archivos que Windows tiene siempre abiertos (`pagefile.sys`, `hiberfil.sys`, `$RECYCLE.BIN`,
+`System Volume Information`, `DumpStack.log.tmp`) **se dejan fuera por defecto**, así copiar `C:\`
+no acaba en «terminado con fallos». Si de verdad los quieres: `--include-system`. Y si un archivo
+suelto está abierto por otro programa, cuenta como *omitido con motivo*, no como fallo.
+
 ```
 rustcopy-cli cp --dest <CARPETA> [ORIGEN...]
 rustcopy-cli mv --dest <CARPETA> [ORIGEN...]
@@ -73,9 +95,12 @@ Para eso se usa `rustcopy-cli.exe` (la consola), no la ventana.
 ## Compilar
 
 ```bash
-cargo test                                  # 39 pruebas
+cargo test                                  # 42 pruebas
 cargo build --release --bin rustcopy        # consola, sin dependencias
 cargo build --release --bin rustcopy-gui --features gui   # ventana (eframe/egui)
+# instalador: primero el programa en assets/RustCopy.exe, luego build.rs lo mete dentro
+cp target/release/rustcopy-gui.exe assets/RustCopy.exe
+cargo build --release --bin rustcopy-setup --features gui # RustCopy-Setup.exe
 ```
 
 Requisitos: Rust estable. En Windows, además, Visual Studio Build Tools con la carga de C++.

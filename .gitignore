@@ -4,3 +4,6 @@
 .DS_Store
 dist/
 out/
+
+# el programa que build.rs mete dentro del instalador (lo pone CI)
+/assets/RustCopy.exe

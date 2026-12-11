@@ -13,6 +13,7 @@ pub mod journal;
 pub mod plan;
 pub mod progress;
 pub mod results;
+pub mod sysint;
 pub mod update;
 pub mod util;
 pub mod verify;
@@ -99,7 +100,7 @@ fn run(mut args: Args) -> i32 {
             if was_ask && !can_ask {
                 args.policy = Policy::Skip;
             }
-            match crate::plan::build(&sources, &dest, args.policy, &mut asker) {
+            match crate::plan::build_with(&sources, &dest, args.policy, &mut asker, args.include_system) {
                 Ok(job) => {
                     if was_ask && !can_ask && job.skipped > 0 {
                         eprintln!(

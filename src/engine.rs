@@ -105,8 +105,17 @@ struct Shared<'a> {
     next: AtomicUsize,
     copied: AtomicUsize,
     failed: AtomicUsize,
+    blocked: AtomicUsize,
     errors: Mutex<Vec<(PathBuf, String)>>,
     done: HashSet<usize>,
+}
+
+/// ¿El error es "otro proceso lo tiene abierto" o "no hay permiso"? Windows devuelve 32 y 5.
+fn is_locked(msg: &str) -> bool {
+    msg.contains("os error 32") || msg.contains("os error 5 ")
+        || msg.contains("os error 5)")
+        || msg.contains("being used by another process")
+        || msg.contains("utilizado por otro proceso")
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -147,6 +156,7 @@ pub fn run(
         next: AtomicUsize::new(0),
         copied: AtomicUsize::new(0),
         failed: AtomicUsize::new(0),
+        blocked: AtomicUsize::new(0),
         errors: Mutex::new(Vec::new()),
         done: already_done,
     };
@@ -177,7 +187,7 @@ pub fn run(
     Outcome {
         copied: shared.copied.load(Ordering::Relaxed),
         failed: shared.failed.load(Ordering::Relaxed),
-        skipped: job.skipped,
+        skipped: job.skipped + shared.blocked.load(Ordering::Relaxed),
         already,
         cancelled: opts.cancel.load(Ordering::Relaxed),
         errors,
@@ -219,12 +229,19 @@ fn worker(sh: &Shared<'_>, id: usize) {
             }
             Err(e) if e == CANCELLED => return,
             Err(e) => {
-                sh.failed.fetch_add(1, Ordering::Relaxed);
-                sh.rep.file(&pair.src, &pair.dst, "fail", Some(&e));
+                // En uso o sin permiso (os error 32 y 5) no es un fallo del programa: es un
+                // archivo que otro tiene abierto. Se cuenta como omitido y se dice por que.
+                if is_locked(&e) {
+                    sh.blocked.fetch_add(1, Ordering::Relaxed);
+                    sh.rep.file(&pair.src, &pair.dst, "skip", Some(&e));
+                } else {
+                    sh.failed.fetch_add(1, Ordering::Relaxed);
+                    sh.rep.file(&pair.src, &pair.dst, "fail", Some(&e));
+                    lock(&sh.errors).push((pair.src.clone(), e.clone()));
+                }
                 if let Some(r) = lock(sh.results).as_mut() {
                     let _ = r.fail(&pair.src, &e);
                 }
-                lock(&sh.errors).push((pair.src.clone(), e));
             }
         }
     }

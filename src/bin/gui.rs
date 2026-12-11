@@ -46,6 +46,20 @@ enum MainView {
     Explorer,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExplorerFilter {
+    All,
+    Files,
+    Folders,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExplorerSort {
+    Name,
+    Size,
+    Modified,
+}
+
 // ---------------------------------------------------------------- main
 
 fn main() -> eframe::Result<()> {
@@ -142,6 +156,9 @@ struct App {
     explorer_query: String,
     explorer_new_folder: String,
     explorer_error: Option<String>,
+    explorer_filter: ExplorerFilter,
+    explorer_sort: ExplorerSort,
+    explorer_favorites: Vec<PathBuf>,
     picker: Option<Picker>,
     rusty: Option<PathBuf>,
     updating: bool,
@@ -205,6 +222,9 @@ impl App {
             explorer_query: String::new(),
             explorer_new_folder: String::new(),
             explorer_error: None,
+            explorer_filter: ExplorerFilter::All,
+            explorer_sort: ExplorerSort::Name,
+            explorer_favorites: read_explorer_favorites(),
             picker: None,
             rusty: detect::rustyfiles(),
             updating: false,
@@ -556,6 +576,20 @@ impl App {
         self.refresh_explorer();
     }
 
+    fn toggle_explorer_favorite(&mut self, path: PathBuf) {
+        if self.explorer_favorites.contains(&path) {
+            self.explorer_favorites.retain(|saved| saved != &path);
+        } else if path.is_dir() {
+            self.explorer_favorites.push(path);
+        }
+        let file = util::data_dir().join("favorites.txt");
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let body = self.explorer_favorites.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+        let _ = std::fs::write(file, body);
+    }
+
     fn explorer_panel(&mut self, ui: &mut egui::Ui) {
         let new_folder_hint = self.t(i18n::Key::NewFolder).to_string();
         card(ui, |ui| {
@@ -592,6 +626,57 @@ impl App {
                 ui.label(RichText::new(self.t(i18n::Key::SearchFiles)).size(12.0).color(MUTED));
                 ui.add_sized(Vec2::new(ui.available_width(), 32.0), egui::TextEdit::singleline(&mut self.explorer_query));
             });
+            ui.horizontal(|ui| {
+                let sort_name = self.t(i18n::Key::SortName).to_string();
+                let sort_size = self.t(i18n::Key::SortSize).to_string();
+                let sort_modified = self.t(i18n::Key::SortModified).to_string();
+                let sort_label = match self.explorer_sort {
+                    ExplorerSort::Name => sort_name.as_str(),
+                    ExplorerSort::Size => sort_size.as_str(),
+                    ExplorerSort::Modified => sort_modified.as_str(),
+                };
+                ui.label(RichText::new(self.t(i18n::Key::SortBy)).size(11.5).color(MUTED));
+                egui::ComboBox::new("explorer-sort", "")
+                    .selected_text(sort_label)
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.explorer_sort, ExplorerSort::Name, sort_name);
+                        ui.selectable_value(&mut self.explorer_sort, ExplorerSort::Size, sort_size);
+                        ui.selectable_value(&mut self.explorer_sort, ExplorerSort::Modified, sort_modified);
+                    });
+                ui.add_space(8.0);
+                let all = self.t(i18n::Key::AllItems);
+                let folders = self.t(i18n::Key::FoldersOnly);
+                let files = self.t(i18n::Key::FilesOnly);
+                if segment(ui, all, self.explorer_filter == ExplorerFilter::All).clicked() {
+                    self.explorer_filter = ExplorerFilter::All;
+                }
+                if segment(ui, folders, self.explorer_filter == ExplorerFilter::Folders).clicked() {
+                    self.explorer_filter = ExplorerFilter::Folders;
+                }
+                if segment(ui, files, self.explorer_filter == ExplorerFilter::Files).clicked() {
+                    self.explorer_filter = ExplorerFilter::Files;
+                }
+                if let Some(path) = self.explorer_path.clone() {
+                    if outline_button(ui, "favorite-current", self.t(i18n::Key::AddFavorite), Icon::Plus).clicked() {
+                        self.toggle_explorer_favorite(path);
+                    }
+                }
+            });
+            if !self.explorer_favorites.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(self.t(i18n::Key::Favorites)).size(11.5).color(MUTED));
+                    for path in self.explorer_favorites.clone() {
+                        let label = file_name(&path);
+                        if ui.small_button(RichText::new(short(&label, 28)).color(TEXT)).clicked() {
+                            self.navigate_explorer(Some(path.clone()));
+                        }
+                        if ui.small_button("×").clicked() {
+                            self.toggle_explorer_favorite(path);
+                        }
+                    }
+                });
+            }
             if let Some(error) = &self.explorer_error {
                 ui.label(RichText::new(error).size(12.0).color(ERR));
             }
@@ -617,10 +702,22 @@ impl App {
             });
 
             let query = self.explorer_query.to_lowercase();
-            let rows: Vec<ExplorerEntry> = self.explorer_entries.iter()
+            let mut rows: Vec<ExplorerEntry> = self.explorer_entries.iter()
                 .filter(|entry| query.is_empty() || file_name(&entry.path).to_lowercase().contains(&query))
+                .filter(|entry| match self.explorer_filter {
+                    ExplorerFilter::All => true,
+                    ExplorerFilter::Files => !entry.is_dir,
+                    ExplorerFilter::Folders => entry.is_dir,
+                })
                 .cloned()
                 .collect();
+            rows.sort_by(|a, b| {
+                b.is_dir.cmp(&a.is_dir).then_with(|| match self.explorer_sort {
+                    ExplorerSort::Name => file_name(&a.path).to_lowercase().cmp(&file_name(&b.path).to_lowercase()),
+                    ExplorerSort::Size => b.size.cmp(&a.size),
+                    ExplorerSort::Modified => b.modified.cmp(&a.modified),
+                })
+            });
             let mut open_path = None;
             let mut clicked_path = None;
             let mut ctrl_click = false;
@@ -1851,6 +1948,16 @@ fn dir_size(p: &Path, depth: usize) -> u64 {
         }
     }
     total
+}
+
+fn read_explorer_favorites() -> Vec<PathBuf> {
+    let file = util::data_dir().join("favorites.txt");
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .collect()
 }
 
 fn format_age(time: std::time::SystemTime, lang: Lang) -> String {

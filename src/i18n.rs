@@ -236,6 +236,15 @@ texts! {
     MinutesShort = ["min", "min", "Min.", "min", "min", "min", "dk"];
     HoursShort = ["h", "h", "Std.", "h", "h", "h", "sa"];
     DaysShort = ["d", "d", "Tg.", "j", "d", "g", "g"];
+    Favorites = ["Favoritos", "Favorites", "Favoriten", "Favoris", "Favoritos", "Preferiti", "Favoriler"];
+    AddFavorite = ["Guardar en favoritos", "Add to favorites", "Zu Favoriten", "Ajouter aux favoris", "Adicionar aos favoritos", "Aggiungi ai preferiti", "Favorilere ekle"];
+    AllItems = ["Todo", "All", "Alle", "Tout", "Tudo", "Tutti", "Tümü"];
+    FilesOnly = ["Archivos", "Files", "Dateien", "Fichiers", "Arquivos", "File", "Dosyalar"];
+    FoldersOnly = ["Carpetas", "Folders", "Ordner", "Dossiers", "Pastas", "Cartelle", "Klasörler"];
+    SortBy = ["Ordenar", "Sort", "Sortieren", "Trier", "Ordenar", "Ordina", "Sırala"];
+    SortName = ["Nombre", "Name", "Name", "Nom", "Nome", "Nome", "Ad"];
+    SortSize = ["Tamaño", "Size", "Größe", "Taille", "Tamanho", "Dimensione", "Boyut"];
+    SortModified = ["Fecha de modificación", "Date modified", "Änderungsdatum", "Date de modification", "Data de modificação", "Data modifica", "Değiştirilme tarihi"];
     AddFiles = ["Añadir archivos", "Add files", "Dateien hinzufügen", "Ajouter des fichiers", "Adicionar ficheiros", "Aggiungi file", "Dosya ekle"];
     AddFolder = ["Añadir carpeta", "Add folder", "Ordner hinzufügen", "Ajouter un dossier", "Adicionar pasta", "Aggiungi cartella", "Klasör ekle"];
     Remove = ["Quitar", "Remove", "Entfernen", "Retirer", "Remover", "Rimuovi", "Kaldır"];
